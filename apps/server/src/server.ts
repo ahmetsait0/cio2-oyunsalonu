@@ -6,6 +6,8 @@ import type { GameAction } from '@kafe101/okey-engine';
 import {
   okeyActionSchema,
   posePacketSchema,
+  propPickupSchema,
+  propPlaceSchema,
   roomCreateSchema,
   roomJoinSchema,
   rtcAnswerSchema,
@@ -13,6 +15,11 @@ import {
   rtcOfferSchema,
   rtcVoiceStateSchema,
   sitSchema,
+  socialEmoteSchema,
+  socialSlapSchema,
+  teaOfferSchema,
+  teaPourSchema,
+  teaSipSchema,
   type ClientToServerEvents,
   type ServerHealthResponse,
   type ServerToClientEvents,
@@ -212,6 +219,120 @@ export function createKafeServer(options?: KafeServerOptions): KafeServerInstanc
         return;
       }
       ack?.(membership.room.toggleDoor());
+    });
+
+    // Faz 5: Elde Taşıma, Çay Demleme, İkram & Sosyal Etkileşimler
+    socket.on('prop:pickup', (payload, ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      const parsed = propPickupSchema.safeParse(payload);
+      if (!parsed.success) {
+        ack?.({ ok: false, error: 'Geçersiz nesne bilgisi.' });
+        return;
+      }
+      ack?.(membership.room.pickupProp(membership.playerId, parsed.data.kind, parsed.data.id));
+    });
+
+    socket.on('prop:place', (payload, ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      const parsed = propPlaceSchema.safeParse(payload);
+      if (!parsed.success) {
+        ack?.({ ok: false, error: 'Geçersiz yüzey hedefi.' });
+        return;
+      }
+      ack?.(
+        membership.room.placeProp(
+          membership.playerId,
+          parsed.data.targetSurface,
+          parsed.data.slotId
+        )
+      );
+    });
+
+    socket.on('tea:pour', (payload, ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      const parsed = teaPourSchema.safeParse(payload ?? {});
+      if (!parsed.success) {
+        ack?.({ ok: false, error: 'Geçersiz çay doldurma isteği.' });
+        return;
+      }
+      ack?.(membership.room.pourTea(membership.playerId, parsed.data.glassId));
+    });
+
+    socket.on('tea:sip', (payload, ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      const parsed = teaSipSchema.safeParse(payload ?? {});
+      if (!parsed.success) {
+        ack?.({ ok: false, error: 'Geçersiz yudum isteği.' });
+        return;
+      }
+      ack?.(membership.room.sipTea(membership.playerId, parsed.data.glassId));
+    });
+
+    socket.on('tea:offer', (payload, ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      const parsed = teaOfferSchema.safeParse(payload);
+      if (!parsed.success) {
+        ack?.({ ok: false, error: 'Geçersiz ikram hedefi.' });
+        return;
+      }
+      ack?.(membership.room.offerTea(membership.playerId, parsed.data.targetPlayerId));
+    });
+
+    socket.on('social:slap', (payload, ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      const parsed = socialSlapSchema.safeParse(payload);
+      if (!parsed.success) {
+        ack?.({ ok: false, error: 'Geçersiz şaplak hedefi.' });
+        return;
+      }
+      ack?.(membership.room.slapPlayer(membership.playerId, parsed.data.targetPlayerId));
+    });
+
+    socket.on('social:wave', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      ack?.(membership.room.wave(membership.playerId));
+    });
+
+    socket.on('social:emote', (payload, ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      const parsed = socialEmoteSchema.safeParse(payload);
+      if (!parsed.success) {
+        ack?.({ ok: false, error: 'Geçersiz reaksiyon kodu.' });
+        return;
+      }
+      ack?.(membership.room.sendQuickEmote(membership.playerId, parsed.data.emoteId));
     });
 
     socket.on('okey:roll_dice', (ack) => {

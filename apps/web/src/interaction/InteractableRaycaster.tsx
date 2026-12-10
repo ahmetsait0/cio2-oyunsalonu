@@ -5,6 +5,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { INTERACTION_CONSTANTS } from '@kafe101/shared';
 import { useCafeStore } from '@/stores/use-cafe-store';
+import { useSocialStore } from '@/stores/use-social-store';
 import { triggerHandInteractPulse } from '@/stores/use-transient-store';
 import { interactionRegistry } from './registry';
 import type { IInteractable, InteractionContext } from './types';
@@ -76,7 +77,7 @@ export function InteractableRaycaster() {
     const ctx: InteractionContext = {
       posture: state.posture,
       activeSeatIndex: state.activeSeatIndex,
-      heldItem: null,
+      heldItem: useSocialStore.getState().localHeldItem,
       distance: matched.distance,
       doorOpen: state.doorOpen,
     };
@@ -107,7 +108,7 @@ export function InteractableRaycaster() {
       const ctx: InteractionContext = {
         posture: state.posture,
         activeSeatIndex: state.activeSeatIndex,
-        heldItem: null,
+        heldItem: useSocialStore.getState().localHeldItem,
         distance: target.distance,
         doorOpen: state.doorOpen,
       };

@@ -2,8 +2,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { io as createClient, type Socket } from 'socket.io-client';
 import type {
   ClientToServerEvents,
+  EmoteEventPayload,
   RoomPublicState,
   ServerToClientEvents,
+  SlapEventPayload,
+  TeaOfferEventPayload,
+  WorldPropsState,
 } from '@kafe101/shared';
 import type { PlayerSeatIndex, SanitizedGameState } from '@kafe101/okey-engine';
 import { createKafeServer, type KafeServerInstance } from '../server';
@@ -399,5 +403,175 @@ describe('Authoritative Multiplayer Server & Spatial Signaling', () => {
     await c1.emitWithAck('world:toggle_door');
     const roomAfterDoor = await doorPromise;
     expect(roomAfterDoor.doorOpen).toBe(true);
+  });
+
+  it('synchronizes full tea brewing cycle, single held-item rule, pouring, sipping, and offering', async () => {
+    const { port } = await bootTestServer({ brewDurationMs: 140, brewTickMs: 35 });
+    const c1 = await connectClient(port);
+    const c2 = await connectClient(port);
+    clients.push(c1, c2);
+
+    const createRes = await c1.emitWithAck('room:create', { playerName: 'Ahmet' });
+    if (!createRes.ok) throw new Error(createRes.error);
+    const joinRes = await c2.emitWithAck('room:join', {
+      roomCode: createRes.roomCode,
+      playerName: 'Mehmet',
+    });
+    if (!joinRes.ok) throw new Error(joinRes.error);
+
+    // Ahmet çay ocağına yaklaşır
+    c1.emit('world:pose', {
+      position: [-4.1, 0, 1.1],
+      yaw: 0,
+      pitch: 0,
+      actionState: 'idle',
+    });
+    await new Promise((r) => setTimeout(r, 30));
+
+    // 1) Çaydanlığı al
+    const pickupPot = await c1.emitWithAck('prop:pickup', {
+      kind: 'teapot',
+      id: 'main_teapot',
+    });
+    expect(pickupPot.ok).toBe(true);
+
+    // Aynı anda ikinci nesne (bardak) alamaz
+    const secondPickup = await c1.emitWithAck('prop:pickup', {
+      kind: 'tea_glass',
+      id: 'glass_0',
+    });
+    expect(secondPickup.ok).toBe(false);
+
+    // 2) Odun sobasına yaklaş ve çaydanlığı sobaya koy
+    c1.emit('world:pose', {
+      position: [-3.9, 0, -3.1],
+      yaw: 0,
+      pitch: 0,
+      actionState: 'holding_item',
+    });
+    await new Promise((r) => setTimeout(r, 30));
+
+    const brewedPromise = waitForEvent<WorldPropsState>(
+      c2,
+      'props:state',
+      (p) => p.teapot.isBrewed && p.teapot.brewStatus === 'brewed',
+      2500
+    );
+    const placeStove = await c1.emitWithAck('prop:place', { targetSurface: 'stove' });
+    expect(placeStove.ok).toBe(true);
+
+    // 3) Demlenme tamamlanana kadar bekle (diğer oyuncu da senkronize alır)
+    const brewedState = await brewedPromise;
+    expect(brewedState.teapot.isBrewed).toBe(true);
+
+    // 4) Tezgâhtan boş ince belli bardak al ve sobadaki demli çaydanlıktan doldur
+    c1.emit('world:pose', {
+      position: [-4.1, 0, 1.2],
+      yaw: 0,
+      pitch: 0,
+      actionState: 'idle',
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    const pickupGlass = await c1.emitWithAck('prop:pickup', {
+      kind: 'tea_glass',
+      id: 'glass_0',
+    });
+    expect(pickupGlass.ok).toBe(true);
+
+    c1.emit('world:pose', {
+      position: [-4.0, 0, -3.1],
+      yaw: 0,
+      pitch: 0,
+      actionState: 'holding_item',
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    const pourRes = await c1.emitWithAck('tea:pour', { glassId: 'glass_0' });
+    expect(pourRes.ok).toBe(true);
+
+    // 5) Bir yudum al (1.0 -> 0.75)
+    const sipPromise = waitForEvent<{ glassId: string; fillLevel: number }>(c2, 'tea:sipped');
+    const sipRes = await c1.emitWithAck('tea:sip', { glassId: 'glass_0' });
+    expect(sipRes.ok).toBe(true);
+    const sipEv = await sipPromise;
+    expect(sipEv.fillLevel).toBe(0.75);
+
+    // 6) Mehmet'e yaklaşıp çay ikram et
+    c1.emit('world:pose', {
+      position: [0.0, 0, 2.8],
+      yaw: 0,
+      pitch: 0,
+      actionState: 'holding_item',
+    });
+    c2.emit('world:pose', {
+      position: [0.6, 0, 2.8],
+      yaw: 0,
+      pitch: 0,
+      actionState: 'idle',
+    });
+    await new Promise((r) => setTimeout(r, 30));
+
+    const offerPromise = waitForEvent<TeaOfferEventPayload>(c2, 'tea:offered');
+    const offerRes = await c1.emitWithAck('tea:offer', { targetPlayerId: joinRes.playerId });
+    expect(offerRes.ok).toBe(true);
+    const offerEv = await offerPromise;
+    expect(offerEv.toPlayerId).toBe(joinRes.playerId);
+    expect(offerEv.glassId).toBe('glass_0');
+  });
+
+  it('enforces slap distance & cooldown and broadcasts wave and quick emotes', async () => {
+    const { port } = await bootTestServer({ slapCooldownMs: 300 });
+    const c1 = await connectClient(port);
+    const c2 = await connectClient(port);
+    clients.push(c1, c2);
+
+    const createRes = await c1.emitWithAck('room:create', { playerName: 'Ahmet' });
+    if (!createRes.ok) throw new Error(createRes.error);
+    const joinRes = await c2.emitWithAck('room:join', {
+      roomCode: createRes.roomCode,
+      playerName: 'Mehmet',
+    });
+    if (!joinRes.ok) throw new Error(joinRes.error);
+
+    // Uzak mesafeden şaplak reddedilmeli
+    c1.emit('world:pose', { position: [-4, 0, 0], yaw: 0, pitch: 0, actionState: 'idle' });
+    c2.emit('world:pose', { position: [4, 0, 0], yaw: 0, pitch: 0, actionState: 'idle' });
+    await new Promise((r) => setTimeout(r, 30));
+    const farSlap = await c1.emitWithAck('social:slap', { targetPlayerId: joinRes.playerId });
+    expect(farSlap.ok).toBe(false);
+
+    // Yakın mesafeden (1.0m) şaplak başarılı olmalı
+    c1.emit('world:pose', { position: [0, 0, 2], yaw: 0, pitch: 0, actionState: 'idle' });
+    c2.emit('world:pose', { position: [1.0, 0, 2], yaw: 0, pitch: 0, actionState: 'idle' });
+    await new Promise((r) => setTimeout(r, 30));
+
+    const slapPromise = waitForEvent<SlapEventPayload>(c2, 'social:slapped');
+    const nearSlap = await c1.emitWithAck('social:slap', { targetPlayerId: joinRes.playerId });
+    expect(nearSlap.ok).toBe(true);
+    const slapEv = await slapPromise;
+    expect(slapEv.attackerId).toBe(createRes.playerId);
+    expect(slapEv.targetId).toBe(joinRes.playerId);
+
+    // Cooldown içinde tekrar şaplak reddedilmeli
+    const spamSlap = await c1.emitWithAck('social:slap', { targetPlayerId: joinRes.playerId });
+    expect(spamSlap.ok).toBe(false);
+
+    // Selam (wave) ve Hızlı Reaksiyon (1-4)
+    const wavePromise = waitForEvent<EmoteEventPayload>(
+      c2,
+      'social:emoted',
+      (e) => e.kind === 'wave'
+    );
+    const waveAck = await c1.emitWithAck('social:wave');
+    expect(waveAck.ok).toBe(true);
+    expect((await wavePromise).text).toContain('Selam');
+
+    const quickPromise = waitForEvent<EmoteEventPayload>(
+      c2,
+      'social:emoted',
+      (e) => e.kind === 'quick' && e.emoteId === 1
+    );
+    const quickAck = await c1.emitWithAck('social:emote', { emoteId: 1 });
+    expect(quickAck.ok).toBe(true);
+    expect((await quickPromise).text).toBe('Çaylar benden!');
   });
 });

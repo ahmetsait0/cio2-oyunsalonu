@@ -17,6 +17,7 @@ import {
   type SanitizedGameState,
   type Tile,
 } from '@kafe101/okey-engine';
+import { soundManager } from '@/lib/sound-manager';
 import { useCafeStore } from './use-cafe-store';
 import { useMultiplayerStore } from './use-multiplayer-store';
 
@@ -184,6 +185,8 @@ function runHumanEngineAction(
     return false;
   }
 
+  soundManager.play('tile_clack', [0, 0.8, 0], 0.72);
+
   const nextHand = res.state.players[humanSeat].hand;
   const nextRack = syncRackSlotsWithHand(rackSlots, nextHand);
   const log = describeEvents(res.events, res.state);
@@ -285,6 +288,16 @@ export const useOkeyStore = create<OkeyStoreState>((set, get) => ({
       snapshot.phase === 'ROLLING_DICE'
         ? createEmptyRack()
         : syncRackSlotsWithHand(prev.rackSlots, myHand);
+
+    if (
+      prev.gameState &&
+      snapshot.phase === 'PLAYING' &&
+      (prev.gameState.turn?.turnNumber !== snapshot.turn?.turnNumber ||
+        prev.gameState.turn?.subPhase !== snapshot.turn?.subPhase ||
+        prev.gameState.tableMelds.length !== snapshot.tableMelds.length)
+    ) {
+      soundManager.play('tile_clack', [0, 0.8, 0], 0.7);
+    }
 
     set({
       gameState: snapshot,
@@ -392,6 +405,7 @@ export const useOkeyStore = create<OkeyStoreState>((set, get) => ({
     const toTile = next[toSlot] ?? null;
     next[toSlot] = fromTile;
     next[fromSlot] = toTile;
+    soundManager.play('tile_clack', [0, 0.8, 0], 0.45);
     set({ rackSlots: next, selectedTileId: fromTile });
   },
 

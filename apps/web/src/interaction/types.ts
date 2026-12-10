@@ -8,6 +8,8 @@ export type InteractableKind =
   | 'teapot'
   | 'tea_glass'
   | 'tea_tray'
+  | 'surface_slot'
+  | 'player_avatar'
   | 'okey_table'
   | 'prop_inspect';
 
@@ -23,6 +25,8 @@ export interface InteractionPrompt {
   targetId: string;
   primaryKey: string;
   primaryLabel: string;
+  secondaryKey?: string;
+  secondaryLabel?: string;
   subtitle?: string;
   disabledReason?: string;
 }

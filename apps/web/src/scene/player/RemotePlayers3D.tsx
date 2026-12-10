@@ -4,10 +4,18 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import * as THREE from 'three';
-import type { RemotePlayerInfo } from '@kafe101/shared';
+import { SOCIAL_CONSTANTS, type RemotePlayerInfo } from '@kafe101/shared';
+import {
+  TeaGlassProcedural,
+  TeapotProcedural,
+  TeaTrayProcedural,
+} from '@/assets/procedural/TeaStationAssets';
+import { interactionRegistry } from '@/interaction/registry';
 import { useCafeStore } from '@/stores/use-cafe-store';
 import { useMultiplayerStore } from '@/stores/use-multiplayer-store';
+import { useSocialStore } from '@/stores/use-social-store';
 import {
+  remoteAvatarAnims,
   remoteWorldPositions,
   sampleInterpolatedPose,
 } from '@/stores/use-transient-store';
@@ -20,7 +28,7 @@ const PATRON_STYLES = [
   { vest: '#63411e', shirt: '#e7dcc8', pants: '#2b2522', hair: '#807972', skin: '#dda883' },
 ] as const;
 
-const PROXIMITY_BADGE_DISTANCE_SQ = 5.5 * 5.5;
+const PROXIMITY_BADGE_DISTANCE_SQ = 5.8 * 5.8;
 
 interface RemoteAvatarProps {
   player: RemotePlayerInfo;
@@ -40,8 +48,12 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
   const badgeRef = useRef<HTMLDivElement>(null);
 
   const voiceState = useVoiceStore((s) => s.peerVoiceStates[player.playerId]);
+  const bubble = useSocialStore((s) => s.activeBubbles[player.playerId]);
+  const props = useSocialStore((s) => s.props);
+
   const style = PATRON_STYLES[player.avatarStyleIndex % PATRON_STYLES.length]!;
   const walkPhaseRef = useRef(player.avatarStyleIndex * 1.4);
+  const interactId = `player_avatar_${player.playerId}`;
 
   const fallbackPose = useMemo(
     () => ({
@@ -59,9 +71,65 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
     };
   }, [player.playerId]);
 
+  // Uzak oyuncuyu çay ikramı ([E]) ve yakın mesafe şaplak ([R]) hedefi olarak kaydet
+  useEffect(() => {
+    return interactionRegistry.register({
+      id: interactId,
+      kind: 'player_avatar',
+      maxDistance: SOCIAL_CONSTANTS.offerMaxDistance,
+      getPrompt(ctx) {
+        if (ctx.posture !== 'STANDING' || !player.connected) return null;
+
+        const social = useSocialStore.getState();
+        const heldGlass =
+          ctx.heldItem?.kind === 'tea_glass'
+            ? social.props.glasses.find((g) => g.id === ctx.heldItem?.id)
+            : null;
+        const canOffer = Boolean(heldGlass && heldGlass.fillLevel > 0.05);
+        const canSlap = ctx.distance <= SOCIAL_CONSTANTS.slapMaxDistance;
+
+        if (canOffer) {
+          return {
+            targetId: interactId,
+            primaryKey: 'E',
+            primaryLabel: `${player.displayName}'a Çay İkram Et`,
+            secondaryKey: canSlap ? 'R' : undefined,
+            secondaryLabel: canSlap ? 'Şaplak At' : undefined,
+            subtitle: `Sıcak Çay (%${Math.round((heldGlass?.fillLevel ?? 1) * 100)})`,
+          };
+        }
+
+        if (canSlap) {
+          return {
+            targetId: interactId,
+            primaryKey: 'R',
+            primaryLabel: `${player.displayName}'a Şaplak At`,
+            subtitle: 'Yakın Mesafe Şakalaşma (3 sn cooldown)',
+          };
+        }
+
+        return null;
+      },
+      canInteract(ctx) {
+        if (ctx.posture !== 'STANDING' || !player.connected) return false;
+        if (ctx.heldItem?.kind !== 'tea_glass') return false;
+        const heldGlass = useSocialStore
+          .getState()
+          .props.glasses.find((g) => g.id === ctx.heldItem?.id);
+        return Boolean(heldGlass && heldGlass.fillLevel > 0.05);
+      },
+      onInteract() {
+        const playMode = useMultiplayerStore.getState().playMode;
+        useSocialStore.getState().offerTea(player.playerId, playMode);
+      },
+    });
+  }, [interactId, player.connected, player.displayName, player.playerId]);
+
   useFrame(({ camera, clock }, delta) => {
     const dt = Math.min(0.05, delta);
     const pose = sampleInterpolatedPose(player.playerId, fallbackPose);
+    const nowPerf = performance.now();
+    const anim = remoteAvatarAnims.get(player.playerId);
 
     remoteWorldPositions.set(player.playerId, pose.position);
 
@@ -74,16 +142,33 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
     const isSitting = pose.actionState === 'sitting' || player.isPhysicallySeated;
     const isMoving = pose.actionState === 'walking' || pose.actionState === 'running';
     const isRunning = pose.actionState === 'running';
+    const isWaving = Boolean(anim && nowPerf < anim.waveUntilMs) || pose.actionState === 'waving';
+    const isSlapAttacking = Boolean(anim && nowPerf < anim.slapAttackUntilMs);
+    const isSlapHit = Boolean(anim && nowPerf < anim.slapHitUntilMs);
+    const isSipping = Boolean(anim && nowPerf < anim.sipUntilMs);
+    const hasHeld = player.heldItem !== null;
 
     if (seatedLegsRef.current && standingLegsRef.current && bodyPostureRef.current) {
       seatedLegsRef.current.visible = isSitting;
       standingLegsRef.current.visible = !isSitting;
-      // Otururken root position[1] = ~0.5 (sandalye), ayaktayken 0.0 (zemin -> kalça 0.85)
       bodyPostureRef.current.position.y = isSitting ? 0.1 : 0.82;
     }
 
+    const t = clock.getElapsedTime() + player.avatarStyleIndex * 1.1;
+
+    // Kafa rotasyonu (şaplak yiyince baş dönmesi / geri tepme animasyonu!)
     if (headRef.current) {
-      headRef.current.rotation.x = THREE.MathUtils.clamp(-pose.pitch * 0.55, -0.5, 0.5);
+      const basePitch = THREE.MathUtils.clamp(-pose.pitch * 0.55, -0.5, 0.5);
+      if (isSlapHit && anim) {
+        const remain = Math.max(0, (anim.slapHitUntilMs - nowPerf) / 950);
+        headRef.current.rotation.x = basePitch - remain * 0.35;
+        headRef.current.rotation.y = Math.sin(t * 24) * 0.65 * remain;
+        headRef.current.rotation.z = Math.cos(t * 18) * 0.35 * remain;
+      } else {
+        headRef.current.rotation.x = basePitch;
+        headRef.current.rotation.y = THREE.MathUtils.lerp(headRef.current.rotation.y, 0, 0.18);
+        headRef.current.rotation.z = THREE.MathUtils.lerp(headRef.current.rotation.z, 0, 0.18);
+      }
     }
 
     if (isMoving && !isSitting) {
@@ -96,51 +181,98 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
         leftLegRef.current.rotation.x = swing;
         rightLegRef.current.rotation.x = -swing;
       }
-      if (leftArmRef.current && rightArmRef.current) {
+      if (leftArmRef.current) {
         leftArmRef.current.rotation.x = -swing * 0.75;
-        rightArmRef.current.rotation.x = swing * 0.75;
+        leftArmRef.current.rotation.z = THREE.MathUtils.lerp(leftArmRef.current.rotation.z, 0, 0.18);
+      }
+      if (rightArmRef.current && !isWaving && !isSlapAttacking && !isSipping) {
+        rightArmRef.current.rotation.x = hasHeld ? -0.95 : swing * 0.75;
+        rightArmRef.current.rotation.z = THREE.MathUtils.lerp(
+          rightArmRef.current.rotation.z,
+          0,
+          0.18
+        );
       }
       if (torsoRef.current) {
         torsoRef.current.position.y = Math.abs(Math.sin(walkPhaseRef.current)) * 0.025;
+        torsoRef.current.rotation.z = THREE.MathUtils.lerp(torsoRef.current.rotation.z, 0, 0.18);
       }
     } else {
-      const t = clock.getElapsedTime() + player.avatarStyleIndex * 1.1;
       if (leftLegRef.current && rightLegRef.current) {
         leftLegRef.current.rotation.x = THREE.MathUtils.lerp(leftLegRef.current.rotation.x, 0, 0.18);
-        rightLegRef.current.rotation.x = THREE.MathUtils.lerp(rightLegRef.current.rotation.x, 0, 0.18);
-      }
-      if (leftArmRef.current && rightArmRef.current) {
-        const targetArmX = isSitting ? -1.45 : 0;
-        leftArmRef.current.rotation.x = THREE.MathUtils.lerp(
-          leftArmRef.current.rotation.x,
-          targetArmX,
+        rightLegRef.current.rotation.x = THREE.MathUtils.lerp(
+          rightLegRef.current.rotation.x,
+          0,
           0.18
         );
+      }
+      if (leftArmRef.current) {
+        const targetLeftX = isSitting ? -1.45 : 0;
+        leftArmRef.current.rotation.x = THREE.MathUtils.lerp(
+          leftArmRef.current.rotation.x,
+          targetLeftX,
+          0.18
+        );
+        leftArmRef.current.rotation.z = THREE.MathUtils.lerp(leftArmRef.current.rotation.z, 0, 0.18);
+      }
+      if (rightArmRef.current && !isWaving && !isSlapAttacking && !isSipping) {
+        const targetRightX = hasHeld ? -1.05 : isSitting ? -1.45 : 0;
         rightArmRef.current.rotation.x = THREE.MathUtils.lerp(
           rightArmRef.current.rotation.x,
-          targetArmX,
+          targetRightX,
+          0.18
+        );
+        rightArmRef.current.rotation.z = THREE.MathUtils.lerp(
+          rightArmRef.current.rotation.z,
+          0,
           0.18
         );
       }
       if (torsoRef.current) {
         torsoRef.current.position.y = Math.sin(t * 2) * 0.008;
+        if (isSlapHit && anim) {
+          const remain = Math.max(0, (anim.slapHitUntilMs - nowPerf) / 950);
+          torsoRef.current.rotation.z = Math.sin(t * 16) * 0.16 * remain;
+        } else {
+          torsoRef.current.rotation.z = THREE.MathUtils.lerp(torsoRef.current.rotation.z, 0, 0.18);
+        }
       }
     }
 
-    // Yalnızca yakın mesafedeki oyuncuların baş üstü isim etiketini göster (<= 5.5m)
+    // Sağ kol özel aksiyon animasyonları (El sallama, şaplak savurma, çay yudumlama)
+    if (rightArmRef.current) {
+      if (isSlapAttacking && anim) {
+        const p = 1 - Math.max(0, (anim.slapAttackUntilMs - nowPerf) / 420);
+        rightArmRef.current.rotation.x = -1.35;
+        rightArmRef.current.rotation.z = -0.7 + Math.sin(p * Math.PI) * 1.85;
+      } else if (isWaving) {
+        rightArmRef.current.rotation.x = -2.65;
+        rightArmRef.current.rotation.z = -0.35 + Math.sin(t * 13) * 0.35;
+      } else if (isSipping) {
+        rightArmRef.current.rotation.x = -1.95;
+        rightArmRef.current.rotation.z = 0.28;
+      }
+    }
+
+    // Yakın mesafe isim & konuşma balonu görünürlüğü
     if (badgeRef.current) {
       const dx = camera.position.x - pose.position[0];
       const dy = camera.position.y - (pose.position[1] + (isSitting ? 1.0 : 1.75));
       const dz = camera.position.z - pose.position[2];
       const distSq = dx * dx + dy * dy + dz * dz;
       const shouldShow =
-        useCafeStore.getState().hasEnteredCafe && distSq <= PROXIMITY_BADGE_DISTANCE_SQ;
+        useCafeStore.getState().hasEnteredCafe &&
+        (distSq <= PROXIMITY_BADGE_DISTANCE_SQ || Boolean(bubble));
       badgeRef.current.style.display = shouldShow ? 'flex' : 'none';
     }
   });
 
   const isSpeaking = voiceState?.speaking ?? false;
   const isMuted = voiceState?.muted ?? player.muted;
+  const heldGlass =
+    player.heldItem?.kind === 'tea_glass'
+      ? props.glasses.find((g) => g.id === player.heldItem?.id) ?? null
+      : null;
 
   return (
     <group ref={rootRef} name={`remote_player_${player.playerId}`} position={player.position}>
@@ -175,6 +307,12 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
       {/* Üst Gövde + Kollar + Kafa */}
       <group ref={bodyPostureRef} position={[0, 0.82, 0]}>
         <group ref={torsoRef}>
+          {/* Çay ikramı ve şaplak için görünmez raycast hedef kutusu */}
+          <mesh position={[0, 0.36, 0]} userData={{ interactableId: interactId }}>
+            <boxGeometry args={[0.52, 0.92, 0.42]} />
+            <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+          </mesh>
+
           <mesh position={[0, 0.23, 0]} castShadow>
             <boxGeometry args={[0.36, 0.44, 0.21]} />
             <meshStandardMaterial color={style.vest} roughness={0.78} />
@@ -195,6 +333,7 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
             </mesh>
           </group>
 
+          {/* Sağ Kol + Elde Taşınan 3D Nesne (Diğer oyunculara senkronize) */}
           <group ref={rightArmRef} position={[0.21, 0.38, 0]}>
             <mesh position={[0, -0.16, 0]} castShadow>
               <cylinderGeometry args={[0.044, 0.038, 0.32, 10]} />
@@ -204,6 +343,43 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
               <sphereGeometry args={[0.038, 10, 10]} />
               <meshStandardMaterial color={style.skin} roughness={0.68} />
             </mesh>
+
+            {player.heldItem?.kind === 'teapot' && (
+              <group
+                position={[0, -0.38, -0.06]}
+                rotation={[1.05, 0, 0]}
+                scale={[0.85, 0.85, 0.85]}
+                userData={{ ignoreRaycast: true }}
+              >
+                <TeapotProcedural
+                  steamIntensity={props.teapot.isBrewed ? 0.7 : 0.15}
+                />
+              </group>
+            )}
+
+            {player.heldItem?.kind === 'tea_glass' && heldGlass && (
+              <group
+                position={[0, -0.35, -0.04]}
+                rotation={[1.05, 0, 0]}
+                userData={{ ignoreRaycast: true }}
+              >
+                <TeaGlassProcedural
+                  fillLevel={heldGlass.fillLevel}
+                  isHot={heldGlass.temperature > 55}
+                />
+              </group>
+            )}
+
+            {player.heldItem?.kind === 'tea_tray' && (
+              <group
+                position={[0, -0.58, -0.06]}
+                rotation={[1.05, 0, 0]}
+                scale={[0.85, 0.85, 0.85]}
+                userData={{ ignoreRaycast: true }}
+              >
+                <TeaTrayProcedural />
+              </group>
+            )}
           </group>
 
           {/* Boyun & Kafa (-Z bakış) */}
@@ -230,41 +406,53 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
             </mesh>
           </group>
 
-          {/* Yakın Mesafe İsim & Mikrofon Etiketi */}
-          <Html position={[0, 0.88, 0]} center distanceFactor={6}>
-            <div
-              ref={badgeRef}
-              style={{ display: 'none' }}
-              className="pointer-events-none items-center gap-1.5 rounded-full border border-amber-300/40 bg-[#180f09]/90 px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-amber-50 shadow-lg backdrop-blur-sm"
-            >
-              <span
-                className={`inline-flex h-2 w-2 rounded-full ${
-                  !player.connected
-                    ? 'bg-rose-400'
-                    : isSpeaking
-                      ? 'animate-ping bg-emerald-400'
-                      : isMuted
-                        ? 'bg-amber-200/35'
-                        : 'bg-emerald-400'
-                }`}
-              />
-              <span>{player.displayName}</span>
-              {!player.connected && (
-                <span className="text-[9px] text-rose-300">(Bağlantı koptu)</span>
+          {/* Yakın Mesafe İsim, Mikrofon & 3D Konuşma/Tepki Balonu */}
+          <Html position={[0, 0.92, 0]} center distanceFactor={6}>
+            <div ref={badgeRef} style={{ display: 'none' }} className="pointer-events-none flex-col items-center gap-1">
+              {bubble && (
+                <div
+                  className={`rounded-2xl border px-3 py-1 text-xs font-bold whitespace-nowrap shadow-xl backdrop-blur-md ${
+                    bubble.kind === 'slap'
+                      ? 'border-rose-400/70 bg-rose-950/95 text-rose-100'
+                      : bubble.kind === 'tea'
+                        ? 'border-amber-300/70 bg-amber-950/95 text-amber-100'
+                        : 'border-emerald-300/60 bg-[#1a110b]/95 text-amber-50'
+                  }`}
+                >
+                  {bubble.text}
+                </div>
               )}
-              {isSpeaking ? (
-                <span className="text-[10px] text-emerald-300" title="Konuşuyor">
-                  🎙
-                </span>
-              ) : isMuted ? (
-                <span className="text-[10px] text-amber-200/50" title="Mikrofon Kapalı">
-                  🔇
-                </span>
-              ) : (
-                <span className="text-[10px] text-emerald-200/80" title="Mikrofon Açık">
-                  🎤
-                </span>
-              )}
+
+              <div className="flex items-center gap-1.5 rounded-full border border-amber-300/40 bg-[#180f09]/90 px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-amber-50 shadow-lg backdrop-blur-sm">
+                <span
+                  className={`inline-flex h-2 w-2 rounded-full ${
+                    !player.connected
+                      ? 'bg-rose-400'
+                      : isSpeaking
+                        ? 'animate-ping bg-emerald-400'
+                        : isMuted
+                          ? 'bg-amber-200/35'
+                          : 'bg-emerald-400'
+                  }`}
+                />
+                <span>{player.displayName}</span>
+                {!player.connected && (
+                  <span className="text-[9px] text-rose-300">(Bağlantı koptu)</span>
+                )}
+                {isSpeaking ? (
+                  <span className="text-[10px] text-emerald-300" title="Konuşuyor">
+                    🎙
+                  </span>
+                ) : isMuted ? (
+                  <span className="text-[10px] text-amber-200/50" title="Mikrofon Kapalı">
+                    🔇
+                  </span>
+                ) : (
+                  <span className="text-[10px] text-emerald-200/80" title="Mikrofon Açık">
+                    🎤
+                  </span>
+                )}
+              </div>
             </div>
           </Html>
         </group>
@@ -286,9 +474,7 @@ export function RemotePlayers3D() {
     return null;
   }
 
-  const remoteHumans = room.players.filter(
-    (p) => p.playerId !== localPlayerId && !p.isBot
-  );
+  const remoteHumans = room.players.filter((p) => p.playerId !== localPlayerId && !p.isBot);
 
   return (
     <group name="remote_players_3d">

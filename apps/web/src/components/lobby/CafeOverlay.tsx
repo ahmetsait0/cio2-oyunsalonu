@@ -353,15 +353,33 @@ export function CafeOverlay() {
               </kbd>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-amber-200/70">Mikrofon Aç/Kapa</span>
+              <span className="text-amber-200/70">Nesneyi Bırak</span>
               <kbd className="rounded bg-amber-300/15 px-1.5 py-0.5 font-mono text-[11px] text-amber-200">
-                M
+                G / Q
               </kbd>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-amber-200/70">Bas-Konuş</span>
+              <span className="text-amber-200/70">Çay Yudumla</span>
               <kbd className="rounded bg-amber-300/15 px-1.5 py-0.5 font-mono text-[11px] text-amber-200">
-                V
+                F / T
+              </kbd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-amber-200/70">Şaplak At (1.8m)</span>
+              <kbd className="rounded bg-amber-300/15 px-1.5 py-0.5 font-mono text-[11px] text-amber-200">
+                R
+              </kbd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-amber-200/70">Selam / Reaksiyon</span>
+              <kbd className="rounded bg-amber-300/15 px-1.5 py-0.5 font-mono text-[11px] text-amber-200">
+                H / 1-4
+              </kbd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-amber-200/70">Mikrofon / Bas-Konuş</span>
+              <kbd className="rounded bg-amber-300/15 px-1.5 py-0.5 font-mono text-[11px] text-amber-200">
+                M / V
               </kbd>
             </div>
           </div>

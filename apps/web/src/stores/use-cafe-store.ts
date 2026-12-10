@@ -116,7 +116,11 @@ export const useCafeStore = create<CafeStoreState>((set, get) => ({
     const prev = get().hoveredPrompt;
     if (
       prev?.targetId === prompt?.targetId &&
+      prev?.primaryKey === prompt?.primaryKey &&
       prev?.primaryLabel === prompt?.primaryLabel &&
+      prev?.secondaryKey === prompt?.secondaryKey &&
+      prev?.secondaryLabel === prompt?.secondaryLabel &&
+      prev?.subtitle === prompt?.subtitle &&
       prev?.disabledReason === prompt?.disabledReason
     ) {
       return;

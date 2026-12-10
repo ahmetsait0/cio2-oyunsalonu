@@ -1,11 +1,12 @@
 import { create } from 'zustand';
 import type { GameAction, PlayerSeatIndex, SanitizedGameState } from '@kafe101/okey-engine';
-import type {
-  ClientToServerEvents,
-  PlayerPosePacket,
-  RemotePoseEntry,
-  RoomJoinAck,
-  RoomPublicState,
+import {
+  ENTRANCE_DOOR,
+  type ClientToServerEvents,
+  type PlayerPosePacket,
+  type RemotePoseEntry,
+  type RoomJoinAck,
+  type RoomPublicState,
 } from '@kafe101/shared';
 import {
   clearRoomSession,
@@ -18,8 +19,10 @@ import {
   type TypedKafeSocket,
 } from '@/lib/socket-client';
 import { resolveServerConfig } from '@/lib/server-connection';
+import { soundManager } from '@/lib/sound-manager';
 import { spatialVoiceManager } from '@/lib/spatial-voice';
 import { useCafeStore } from './use-cafe-store';
+import { useSocialStore } from './use-social-store';
 import { clearRemotePoses, pushRemotePosesSnapshot } from './use-transient-store';
 import { useVoiceStore } from './use-voice-store';
 
@@ -133,6 +136,11 @@ function attachSocketListeners(
     const cafe = useCafeStore.getState();
     if (cafe.doorOpen !== room.doorOpen) {
       useCafeStore.setState({ doorOpen: room.doorOpen });
+      soundManager.play('door_creak', ENTRANCE_DOOR.hingePosition, 0.85);
+    }
+
+    if (room.props) {
+      useSocialStore.getState().applyServerProps(room.props, localPlayerId);
     }
 
     if (localPlayerId) {
@@ -175,6 +183,31 @@ function attachSocketListeners(
       muted: payload.muted,
     });
   });
+
+  // Faz 5: Çay & Sosyal Etkileşim Olayları
+  socket.on('props:state', (props) => {
+    useSocialStore.getState().applyServerProps(props, get().localPlayerId);
+  });
+
+  socket.on('tea:poured', (payload) => {
+    useSocialStore.getState().handleServerTeaPoured(payload, get().localPlayerId);
+  });
+
+  socket.on('tea:sipped', (payload) => {
+    useSocialStore.getState().handleServerTeaSipped(payload, get().localPlayerId);
+  });
+
+  socket.on('tea:offered', (payload) => {
+    useSocialStore.getState().handleServerTeaOffered(payload);
+  });
+
+  socket.on('social:slapped', (payload) => {
+    useSocialStore.getState().handleServerSlapped(payload, get().localPlayerId);
+  });
+
+  socket.on('social:emoted', (payload) => {
+    useSocialStore.getState().handleServerEmoted(payload, get().localPlayerId);
+  });
 }
 
 function applyJoinAck(
@@ -214,6 +247,9 @@ function applyJoinAck(
   }
 
   useCafeStore.setState({ doorOpen: ack.room.doorOpen });
+  if (ack.room.props) {
+    useSocialStore.getState().applyServerProps(ack.room.props, ack.playerId);
+  }
   useCafeStore.getState().enterCafe();
 
   if (me?.isPhysicallySeated && me.seatIndex !== null) {
@@ -246,6 +282,8 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
   startSoloMode: (playerName) => {
     const cleanName = playerName.trim() || 'Misafir';
     spatialVoiceManager.teardown();
+    soundManager.stopAmbience();
+    useSocialStore.getState().resetSocialState();
     clearRemotePoses();
     disconnectActiveSocket();
     boundListenersSocket = null;
@@ -268,6 +306,7 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
       doorOpen: false,
       hoveredPrompt: null,
     });
+    useSocialStore.getState().resetSocialState();
     useCafeStore.getState().enterCafe();
     void resetOkeyClient();
   },
@@ -410,6 +449,8 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
     }
 
     spatialVoiceManager.teardown();
+    soundManager.stopAmbience();
+    useSocialStore.getState().resetSocialState();
     clearRemotePoses();
     clearRoomSession();
     disconnectActiveSocket();
@@ -477,6 +518,7 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
   requestToggleDoor: () => {
     if (get().playMode !== 'multiplayer') {
       useCafeStore.getState().toggleDoor();
+      soundManager.play('door_creak', ENTRANCE_DOOR.hingePosition, 0.85);
       return;
     }
     const socket = getActiveSocket();

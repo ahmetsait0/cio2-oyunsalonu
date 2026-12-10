@@ -6,9 +6,11 @@ import { PointerLockControls } from '@react-three/drei';
 import { CapsuleCollider, RigidBody, type RapierRigidBody } from '@react-three/rapier';
 import * as THREE from 'three';
 import { CAFE_PROPS, INTERACTION_CONSTANTS, OKEY_SEATS } from '@kafe101/shared';
+import { soundManager } from '@/lib/sound-manager';
 import { useCafeStore } from '@/stores/use-cafe-store';
 import { useMultiplayerStore } from '@/stores/use-multiplayer-store';
 import { useOkeyStore } from '@/stores/use-okey-store';
+import { useSocialStore } from '@/stores/use-social-store';
 import { transientMotion } from '@/stores/use-transient-store';
 
 const SIT_DURATION_SEC = 0.45;
@@ -34,6 +36,9 @@ export function FpsController() {
   const keysRef = useRef<Record<string, boolean>>({});
   const jumpQueuedRef = useRef(false);
   const bobPhaseRef = useRef(0);
+  const lastStepIndexRef = useRef(0);
+  const shakeQuat = useRef(new THREE.Quaternion());
+  const shakeEuler = useRef(new THREE.Euler(0, 0, 0, 'YXZ'));
 
   // Kamera geçiş durumu (STANDING <-> SEATED)
   const transitionRef = useRef<{
@@ -281,6 +286,7 @@ export function FpsController() {
     const seat = st.activeSeatIndex !== null ? OKEY_SEATS[st.activeSeatIndex] : null;
 
     if (posture === 'TRANSITIONING_TO_SEAT' && seat) {
+      soundManager.play('chair_scrape', seat.chairPosition, 0.78);
       // Otururken imleç serbest kalmalı
       if (document.pointerLockElement) {
         document.exitPointerLock();
@@ -327,6 +333,7 @@ export function FpsController() {
     }
 
     if (posture === 'TRANSITIONING_TO_STAND' && seat) {
+      soundManager.play('chair_scrape', seat.chairPosition, 0.72);
       if (useMultiplayerStore.getState().playMode === 'multiplayer') {
         void useMultiplayerStore.getState().requestStand();
       }
@@ -406,6 +413,25 @@ export function FpsController() {
       yawQuat.current.setFromAxisAngle(yAxis.current, look.yawOffset);
       pitchQuat.current.setFromAxisAngle(xAxis.current, look.pitchOffset);
       offsetQuat.current.copy(look.baseQuat).premultiply(yawQuat.current).multiply(pitchQuat.current);
+
+      // Otururken şaplak yenirse kısa kamera sarsıntısı + baş dönmesi
+      if (transientMotion.slapShakeTrauma > 0.001) {
+        transientMotion.slapShakeTrauma = Math.max(
+          0,
+          transientMotion.slapShakeTrauma - delta * 1.65
+        );
+        const tr = transientMotion.slapShakeTrauma * transientMotion.slapShakeTrauma;
+        const nowT = performance.now() * 0.045;
+        shakeEuler.current.set(
+          Math.sin(nowT * 1.3) * 0.12 * tr,
+          Math.cos(nowT * 1.1) * 0.16 * tr,
+          Math.sin(nowT * 0.9) * 0.22 * tr,
+          'YXZ'
+        );
+        shakeQuat.current.setFromEuler(shakeEuler.current);
+        offsetQuat.current.multiply(shakeQuat.current);
+      }
+
       camera.quaternion.copy(offsetQuat.current);
 
       if (bodyRef.current) {
@@ -488,27 +514,67 @@ export function FpsController() {
     transientMotion.isSprinting = isSprinting && horizSpeed > 3.6;
     transientMotion.isGrounded = isGrounded;
 
-    // Hafif head-bob yürüyüş hissi
+    // Hafif head-bob yürüyüş hissi + senkronize ahşap zemin ayak sesleri
     let bobY = 0;
     if (horizSpeed > 0.25 && isGrounded) {
       bobPhaseRef.current += delta * (isSprinting ? 13.5 : 9.2);
       bobY = Math.sin(bobPhaseRef.current) * (isSprinting ? 0.032 : 0.02);
+
+      const stepIndex = Math.floor(bobPhaseRef.current / Math.PI);
+      if (stepIndex > lastStepIndexRef.current) {
+        lastStepIndexRef.current = stepIndex;
+        soundManager.play(
+          'footstep',
+          [pos.x, Math.max(0.04, pos.y - 0.8), pos.z],
+          isSprinting ? 0.72 : 0.45
+        );
+      }
     } else {
       bobPhaseRef.current = 0;
+      lastStepIndexRef.current = 0;
     }
 
-    camera.position.set(pos.x, pos.y + EYE_OFFSET_FROM_BODY + bobY, pos.z);
+    // Şaplak yendiğinde kısa kamera sarsıntısı (screen shake) & hafif baş dönmesi
+    let shakeX = 0;
+    let shakeY = 0;
+    if (transientMotion.slapShakeTrauma > 0.001) {
+      transientMotion.slapShakeTrauma = Math.max(0, transientMotion.slapShakeTrauma - delta * 1.65);
+      const tr = transientMotion.slapShakeTrauma * transientMotion.slapShakeTrauma;
+      const nowT = performance.now() * 0.05;
+      shakeX = Math.sin(nowT * 1.4) * 0.065 * tr;
+      shakeY = Math.cos(nowT * 1.8) * 0.045 * tr;
+
+      tempEuler.current.setFromQuaternion(camera.quaternion, 'YXZ');
+      tempEuler.current.z = Math.sin(nowT * 0.95) * 0.24 * tr;
+      camera.quaternion.setFromEuler(tempEuler.current);
+    } else {
+      tempEuler.current.setFromQuaternion(camera.quaternion, 'YXZ');
+      if (Math.abs(tempEuler.current.z) > 0.001) {
+        tempEuler.current.z *= Math.max(0, 1 - delta * 12);
+        camera.quaternion.setFromEuler(tempEuler.current);
+      }
+    }
+
+    camera.position.set(pos.x + shakeX, pos.y + EYE_OFFSET_FROM_BODY + bobY + shakeY, pos.z);
 
     transientMotion.position = [pos.x, Math.max(0, pos.y - 0.82), pos.z];
     tempEuler.current.setFromQuaternion(camera.quaternion, 'YXZ');
     transientMotion.cameraYaw = tempEuler.current.y;
     transientMotion.cameraPitch = tempEuler.current.x;
+
+    const hasHeldItem = useSocialStore.getState().localHeldItem !== null;
     transientMotion.actionState =
-      horizSpeed > 3.6 && isSprinting
-        ? 'running'
-        : horizSpeed > 0.2
-          ? 'walking'
-          : 'idle';
+      transientMotion.slapSwingImpulse > 0.1
+        ? 'slapping'
+        : transientMotion.waveImpulse > 0.1
+          ? 'waving'
+          : horizSpeed > 3.6 && isSprinting
+            ? 'running'
+            : horizSpeed > 0.2
+              ? 'walking'
+              : hasHeldItem
+                ? 'holding_item'
+                : 'idle';
   });
 
   return (

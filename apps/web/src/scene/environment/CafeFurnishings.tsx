@@ -18,6 +18,7 @@ import { interactionRegistry } from '@/interaction/registry';
 import { useCafeStore } from '@/stores/use-cafe-store';
 import { useMultiplayerStore } from '@/stores/use-multiplayer-store';
 import { useOkeyStore } from '@/stores/use-okey-store';
+import { InteractiveTeaProps } from './InteractiveTeaProps';
 
 /**
  * AssetRegistry collider spesifikasyonunu Rapier collider'ına dönüştürür.
@@ -219,51 +220,9 @@ function InteractiveEntranceDoor() {
 }
 
 /**
- * Çay ve soba etkileşimlerini Faz 1'de IInteractable arayüzüyle kayıtlı tutar
- * (sonraki çay demleme fazına hazır iskelet).
- */
-function useInspectableProp(id: string, label: string, subtitle: string, toastText: string) {
-  useEffect(() => {
-    return interactionRegistry.register({
-      id,
-      kind: 'prop_inspect',
-      maxDistance: 2.5,
-      getPrompt(ctx) {
-        if (ctx.posture !== 'STANDING') return null;
-        return {
-          targetId: id,
-          primaryKey: 'E',
-          primaryLabel: label,
-          subtitle,
-        };
-      },
-      canInteract(ctx) {
-        return ctx.posture === 'STANDING';
-      },
-      onInteract() {
-        useCafeStore.getState().showToast(toastText);
-      },
-    });
-  }, [id, label, subtitle, toastText]);
-}
-
-/**
  * Kahvehanedeki tüm mobilya, aydınlatma ve aksesuarları AssetRegistry üzerinden yerleştirir.
  */
 export function CafeFurnishings() {
-  useInspectableProp(
-    'prop_stove_main',
-    'Kuzine Sobayı Kontrol Et',
-    'Odun Sobası · Kor Sıcak',
-    'Odun sobası harlı yanıyor — çay demleme sistemi bir sonraki fazda aktif olacak!'
-  );
-  useInspectableProp(
-    'prop_teapot_main',
-    'Çaydanlığı İncele',
-    'Taze Demli Rize Çayı',
-    'Çaydanlık hazır — demleme ve ikram etkileşimleri Çay Sistemi fazında eklenecek.'
-  );
-
   const ceilingY = CAFE_ROOM.height;
   const counterPos = CAFE_PROPS.teaCounter;
 
@@ -295,7 +254,7 @@ export function CafeFurnishings() {
         <ModelSlot assetId="prop.wood_stove" interactableId="prop_stove_main" />
       </RigidBody>
 
-      {/* === 4. ÇAY OCAĞI TEZGÂHI, ÇAYDANLIK, BARDAKLAR & TEPSİ === */}
+      {/* === 4. ÇAY OCAĞI TEZGÂHI + FAZ 5 ETKİLEŞİMLİ ÇAYDANLIK, BARDAKLAR & TEPSİ === */}
       <RigidBody
         type="fixed"
         colliders={false}
@@ -305,32 +264,7 @@ export function CafeFurnishings() {
         <ModelSlot assetId="furniture.tea_counter" />
       </RigidBody>
 
-      {/* Çay Ocağı Üzerindeki Çaydanlık, İnce Belli Bardaklar ve Tepsi */}
-      <ModelSlot
-        assetId="prop.teapot"
-        position={[counterPos[0] + 0.1, 0.935, counterPos[2] - 0.18]}
-        rotation={[0, -0.35, 0]}
-        interactableId="prop_teapot_main"
-      />
-      <ModelSlot
-        assetId="prop.tea_tray"
-        position={[counterPos[0] + 0.08, 0.935, counterPos[2] + 0.3]}
-      />
-      <ModelSlot
-        assetId="prop.tea_glass"
-        variant="filled"
-        position={[counterPos[0] + 0.24, 0.935, counterPos[2] + 0.08]}
-      />
-      <ModelSlot
-        assetId="prop.tea_glass"
-        variant="filled"
-        position={[counterPos[0] + 0.28, 0.935, counterPos[2] - 0.08]}
-      />
-      <ModelSlot
-        assetId="prop.tea_glass"
-        variant="empty"
-        position={[counterPos[0] - 0.06, 0.935, counterPos[2] + 0.62]}
-      />
+      <InteractiveTeaProps />
 
       {/* === 5. EK YAN MASALAR (TAVLA & GAZETE) + SANDALYELER === */}
       <RigidBody
@@ -376,11 +310,6 @@ export function CafeFurnishings() {
         <AssetCollider assetId="furniture.side_table" />
         <ModelSlot assetId="furniture.side_table" variant="newspaper" />
       </RigidBody>
-      <ModelSlot
-        assetId="prop.tea_glass"
-        variant="filled"
-        position={[CAFE_PROPS.sideTableSouth[0] + 0.22, 0.76, CAFE_PROPS.sideTableSouth[2] + 0.16]}
-      />
       <RigidBody
         type="fixed"
         colliders={false}

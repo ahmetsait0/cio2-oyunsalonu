@@ -10,6 +10,11 @@ export interface TransientPlayerMotion {
   isSprinting: boolean;
   isGrounded: boolean;
   interactImpulse: number; // 0..1 (E basınca sağ el hafif uzanma)
+  slapSwingImpulse: number; // 0..1 (R basınca FPS şaplak savurma)
+  slapShakeTrauma: number; // 0..1 (Şaplak yiyince kamera sarsıntısı & baş dönmesi)
+  waveImpulse: number; // 0..1 (H basınca FPS el sallama)
+  sipImpulse: number; // 0..1 (F basınca çay yudumlama animasyonu)
+  pourImpulse: number; // 0..1 (Çay doldururken çaydanlık eğme)
   seatedRecenterRequested: boolean;
   cameraYaw: number;
   cameraPitch: number;
@@ -22,6 +27,11 @@ export const transientMotion: TransientPlayerMotion = {
   isSprinting: false,
   isGrounded: true,
   interactImpulse: 0,
+  slapSwingImpulse: 0,
+  slapShakeTrauma: 0,
+  waveImpulse: 0,
+  sipImpulse: 0,
+  pourImpulse: 0,
   seatedRecenterRequested: false,
   cameraYaw: 0,
   cameraPitch: 0,
@@ -32,8 +42,62 @@ export function triggerHandInteractPulse(): void {
   transientMotion.interactImpulse = 1;
 }
 
+export function triggerSlapSwingPulse(): void {
+  transientMotion.slapSwingImpulse = 1;
+}
+
+export function triggerSlapHitTrauma(): void {
+  transientMotion.slapShakeTrauma = 1;
+}
+
+export function triggerWavePulse(): void {
+  transientMotion.waveImpulse = 1;
+}
+
+export function triggerSipPulse(): void {
+  transientMotion.sipImpulse = 1;
+}
+
+export function triggerPourPulse(): void {
+  transientMotion.pourImpulse = 1;
+}
+
 export function requestSeatedCameraRecenter(): void {
   transientMotion.seatedRecenterRequested = true;
+}
+
+export interface RemoteAvatarAnimState {
+  waveUntilMs: number;
+  slapAttackUntilMs: number;
+  slapHitUntilMs: number;
+  sipUntilMs: number;
+}
+
+export const remoteAvatarAnims = new Map<string, RemoteAvatarAnimState>();
+
+function ensureRemoteAnim(playerId: string): RemoteAvatarAnimState {
+  let entry = remoteAvatarAnims.get(playerId);
+  if (!entry) {
+    entry = { waveUntilMs: 0, slapAttackUntilMs: 0, slapHitUntilMs: 0, sipUntilMs: 0 };
+    remoteAvatarAnims.set(playerId, entry);
+  }
+  return entry;
+}
+
+export function triggerRemoteWaveAnim(playerId: string, durationMs = 1500): void {
+  ensureRemoteAnim(playerId).waveUntilMs = performance.now() + durationMs;
+}
+
+export function triggerRemoteSlapAttackAnim(playerId: string, durationMs = 420): void {
+  ensureRemoteAnim(playerId).slapAttackUntilMs = performance.now() + durationMs;
+}
+
+export function triggerRemoteSlapHitAnim(playerId: string, durationMs = 950): void {
+  ensureRemoteAnim(playerId).slapHitUntilMs = performance.now() + durationMs;
+}
+
+export function triggerRemoteSipAnim(playerId: string, durationMs = 750): void {
+  ensureRemoteAnim(playerId).sipUntilMs = performance.now() + durationMs;
 }
 
 // --- Uzak Oyuncu 20Hz Snapshot Ring Buffer & 100ms İnterpolasyon ---
@@ -89,6 +153,7 @@ export function clearRemotePoses(): void {
   poseSnapshotBuffer.length = 0;
   serverClockOffsetMs = null;
   remoteWorldPositions.clear();
+  remoteAvatarAnims.clear();
 }
 
 function lerp(a: number, b: number, t: number): number {

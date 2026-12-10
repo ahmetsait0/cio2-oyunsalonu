@@ -3,12 +3,23 @@
 import { useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import type * as THREE from 'three';
+import {
+  TeaGlassProcedural,
+  TeapotProcedural,
+  TeaTrayProcedural,
+} from '@/assets/procedural/TeaStationAssets';
 import { useCafeStore } from '@/stores/use-cafe-store';
+import { useSocialStore } from '@/stores/use-social-store';
 import { transientMotion } from '@/stores/use-transient-store';
 
 /**
- * Kamera önünde stilize FPS elleri & kıvrılmış gömlek kolları.
- * Yürürken/koşarken doğal salınım, [E] etkileşiminde kısa uzanma tepkisi verir.
+ * Kamera önünde stilize FPS elleri & kıvrılmış gömlek kolları + elde taşınan 3D nesne.
+ * - Yürürken/koşarken doğal salınım
+ * - [E] etkileşim uzanması
+ * - [F] çay yudumlama animasyonu
+ * - [R] şaplak savurma animasyonu
+ * - [H] el sallama animasyonu
+ * - Çay doldururken çaydanlık eğme animasyonu
  */
 export function FirstPersonHands() {
   const { camera } = useThree();
@@ -17,6 +28,14 @@ export function FirstPersonHands() {
   const rightHandRef = useRef<THREE.Group>(null);
   const walkClockRef = useRef(0);
   const hideFactorRef = useRef(0);
+
+  const localHeldItem = useSocialStore((s) => s.localHeldItem);
+  const teapot = useSocialStore((s) => s.props.teapot);
+  const heldGlass = useSocialStore((s) =>
+    s.localHeldItem?.kind === 'tea_glass'
+      ? s.props.glasses.find((g) => g.id === s.localHeldItem?.id) ?? null
+      : null
+  );
 
   useFrame(({ clock }, rawDelta) => {
     const delta = Math.min(rawDelta, 0.05);
@@ -37,9 +56,21 @@ export function FirstPersonHands() {
       walkClockRef.current += delta * (transientMotion.isSprinting ? 13.0 : 8.8);
     }
 
-    // Etkileşim uzanma dürtüsünü söndür
+    // Animasyon dürtülerini söndür
     if (transientMotion.interactImpulse > 0.001) {
       transientMotion.interactImpulse = Math.max(0, transientMotion.interactImpulse - delta * 4.5);
+    }
+    if (transientMotion.slapSwingImpulse > 0.001) {
+      transientMotion.slapSwingImpulse = Math.max(0, transientMotion.slapSwingImpulse - delta * 3.1);
+    }
+    if (transientMotion.waveImpulse > 0.001) {
+      transientMotion.waveImpulse = Math.max(0, transientMotion.waveImpulse - delta * 0.72);
+    }
+    if (transientMotion.sipImpulse > 0.001) {
+      transientMotion.sipImpulse = Math.max(0, transientMotion.sipImpulse - delta * 1.45);
+    }
+    if (transientMotion.pourImpulse > 0.001) {
+      transientMotion.pourImpulse = Math.max(0, transientMotion.pourImpulse - delta * 0.9);
     }
 
     const walkAmp = Math.min(speed / 4.2, 1.15);
@@ -48,6 +79,26 @@ export function FirstPersonHands() {
     const idleBreath = Math.sin(t * 2.1) * 0.004;
     const reach = Math.sin(transientMotion.interactImpulse * Math.PI) * 0.095;
     const dropY = hideFactorRef.current * -0.35;
+
+    // Şaplak savurma eğrisi (sağdan sola keskin savurma)
+    const slapPhase = 1 - transientMotion.slapSwingImpulse;
+    const slapActive = transientMotion.slapSwingImpulse > 0.005;
+    const slapArc = slapActive ? Math.sin(slapPhase * Math.PI) : 0;
+    const slapSweepX = slapActive ? Math.cos(slapPhase * Math.PI) * 0.24 - 0.14 : 0;
+
+    // El sallama eğrisi
+    const waveEnv =
+      transientMotion.waveImpulse > 0.005
+        ? Math.sin(Math.min(1, transientMotion.waveImpulse * 2.5) * Math.PI * 0.5) *
+          Math.min(1, transientMotion.waveImpulse * 3)
+        : 0;
+    const waveOsc = waveEnv > 0.01 ? Math.sin(t * 14) * 0.22 * waveEnv : 0;
+
+    // Çay yudumlama eğrisi (bardağı ağza yaklaştırıp hafif eğme)
+    const sipArc = Math.sin(transientMotion.sipImpulse * Math.PI);
+
+    // Çay dökme eğrisi
+    const pourArc = Math.sin(transientMotion.pourImpulse * Math.PI);
 
     if (leftHandRef.current) {
       leftHandRef.current.position.set(
@@ -59,44 +110,54 @@ export function FirstPersonHands() {
     }
 
     if (rightHandRef.current) {
+      const hasHeld = Boolean(useSocialStore.getState().localHeldItem);
+      const baseX = hasHeld ? 0.24 : 0.27;
+      const baseY = hasHeld ? -0.255 : -0.285;
+      const baseZ = hasHeld ? -0.44 : -0.41;
+
       rightHandRef.current.position.set(
-        0.27 + swayX,
-        -0.285 - swayY + idleBreath + reach * 0.3 + dropY,
-        -0.41 - reach
+        baseX + swayX + slapSweepX - sipArc * 0.14 + waveEnv * 0.04,
+        baseY - swayY + idleBreath + reach * 0.3 + dropY + slapArc * 0.08 + sipArc * 0.16 + waveEnv * 0.16,
+        baseZ - reach - slapArc * 0.14 + sipArc * 0.12 - pourArc * 0.08
       );
-      rightHandRef.current.rotation.set(0.24 + reach * 1.8, -0.26, 0.16);
+      rightHandRef.current.rotation.set(
+        0.24 + reach * 1.8 + sipArc * 0.45 - waveEnv * 0.55 - pourArc * 0.35,
+        -0.26 + slapArc * 1.15 - sipArc * 0.25,
+        0.16 - slapArc * 0.95 + waveOsc - pourArc * 0.48
+      );
     }
 
     root.visible = hideFactorRef.current < 0.96;
   });
 
+  const isPouringNow =
+    localHeldItem?.kind === 'teapot' &&
+    (transientMotion.pourImpulse > 0.05 ||
+      (teapot.pouringUntilMs !== null && Date.now() < teapot.pouringUntilMs));
+
   return (
     <group ref={rootRef} name="fps_hands" userData={{ ignoreRaycast: true }}>
       {/* Sol Kol & El */}
       <group ref={leftHandRef} position={[-0.25, -0.24, -0.38]}>
-        {/* Kıvrılmış Kahvehane Gömlek Kolu */}
         <mesh position={[0, -0.02, 0.16]} rotation={[Math.PI / 2, 0, 0]} userData={{ ignoreRaycast: true }}>
           <cylinderGeometry args={[0.044, 0.052, 0.22, 12]} />
           <meshStandardMaterial color="#d9ccb8" roughness={0.85} />
         </mesh>
-        {/* Ön Kol */}
         <mesh position={[0, 0, 0.02]} rotation={[Math.PI / 2, 0, 0]} userData={{ ignoreRaycast: true }}>
           <cylinderGeometry args={[0.032, 0.038, 0.14, 12]} />
           <meshStandardMaterial color="#d8a27c" roughness={0.68} />
         </mesh>
-        {/* Avuç / El */}
         <mesh position={[0, 0.005, -0.068]} userData={{ ignoreRaycast: true }}>
           <boxGeometry args={[0.062, 0.034, 0.088]} />
           <meshStandardMaterial color="#d8a27c" roughness={0.65} />
         </mesh>
-        {/* Başparmak */}
         <mesh position={[0.036, 0.012, -0.055]} rotation={[0, -0.35, -0.2]} userData={{ ignoreRaycast: true }}>
           <boxGeometry args={[0.022, 0.02, 0.048]} />
           <meshStandardMaterial color="#d39b74" roughness={0.65} />
         </mesh>
       </group>
 
-      {/* Sağ Kol & El */}
+      {/* Sağ Kol, El & Taşınan 3D Nesne */}
       <group ref={rightHandRef} position={[0.25, -0.24, -0.38]}>
         <mesh position={[0, -0.02, 0.16]} rotation={[Math.PI / 2, 0, 0]} userData={{ ignoreRaycast: true }}>
           <cylinderGeometry args={[0.044, 0.052, 0.22, 12]} />
@@ -114,6 +175,48 @@ export function FirstPersonHands() {
           <boxGeometry args={[0.022, 0.02, 0.048]} />
           <meshStandardMaterial color="#d39b74" roughness={0.65} />
         </mesh>
+
+        {/* Elde Taşınan 3D Çaydanlık */}
+        {localHeldItem?.kind === 'teapot' && (
+          <group
+            position={[-0.02, -0.08, -0.14]}
+            rotation={[-0.22, -Math.PI * 0.45, 0]}
+            scale={[0.82, 0.82, 0.82]}
+            userData={{ ignoreRaycast: true }}
+          >
+            <TeapotProcedural
+              steamIntensity={teapot.isBrewed ? 0.8 : teapot.temperature > 45 ? 0.35 : 0}
+              isPouring={isPouringNow}
+            />
+          </group>
+        )}
+
+        {/* Elde Taşınan 3D İnce Belli Çay Bardağı & Tabak */}
+        {localHeldItem?.kind === 'tea_glass' && heldGlass && (
+          <group
+            position={[-0.01, 0.015, -0.095]}
+            rotation={[-0.22, 0.2, 0]}
+            scale={[1.05, 1.05, 1.05]}
+            userData={{ ignoreRaycast: true }}
+          >
+            <TeaGlassProcedural
+              fillLevel={heldGlass.fillLevel}
+              isHot={heldGlass.temperature > 55}
+            />
+          </group>
+        )}
+
+        {/* Elde Taşınan 3D Askılı Çay Tepsisi */}
+        {localHeldItem?.kind === 'tea_tray' && (
+          <group
+            position={[-0.02, -0.25, -0.12]}
+            rotation={[-0.2, 0.25, 0]}
+            scale={[0.88, 0.88, 0.88]}
+            userData={{ ignoreRaycast: true }}
+          >
+            <TeaTrayProcedural />
+          </group>
+        )}
       </group>
     </group>
   );

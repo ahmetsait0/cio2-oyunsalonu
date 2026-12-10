@@ -5,6 +5,7 @@ import { useFrame } from '@react-three/fiber';
 import { CuboidCollider, RigidBody, type RapierRigidBody } from '@react-three/rapier';
 import * as THREE from 'three';
 import { OKEY_RACK_LAYOUT } from '@kafe101/shared';
+import { soundManager } from '@/lib/sound-manager';
 import { useMultiplayerStore } from '@/stores/use-multiplayer-store';
 import { useOkeyStore } from '@/stores/use-okey-store';
 import { getDieMaterials, getSharedDieGeometry } from './TileTextures';
@@ -95,6 +96,8 @@ export function PhysicalDice3D() {
   // Zar fırlatma tetiklendiğinde iki zarı dinamik Rapier itkisiyle masa merkezine fırlat
   useEffect(() => {
     if (!isDiceRolling || diceRollNonce === 0) return;
+
+    soundManager.play('dice_roll', [0, OKEY_RACK_LAYOUT.feltY + 0.05, 0], 0.92);
 
     if (resolveTimerRef.current) {
       clearTimeout(resolveTimerRef.current);

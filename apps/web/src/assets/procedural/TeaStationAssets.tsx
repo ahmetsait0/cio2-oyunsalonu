@@ -93,27 +93,50 @@ export function TeaCounterProcedural(_props: AssetRenderProps) {
   );
 }
 
-/**
- * Klasik iki katlı Türk çaydanlığı (alt suluk + üst demlik + hafif buhar).
- */
-export function TeapotProcedural(_props: AssetRenderProps) {
-  const steamRef = useRef<THREE.Group>(null);
+export interface TeapotProceduralProps extends AssetRenderProps {
+  steamIntensity?: number;
+  isPouring?: boolean;
+}
 
-  useFrame(({ clock }) => {
+/**
+ * Klasik iki katlı Türk çaydanlığı (alt suluk + üst demlik + ısıya bağlı buhar & dökme eğimi).
+ */
+export function TeapotProcedural({
+  steamIntensity = 0.25,
+  isPouring = false,
+}: TeapotProceduralProps) {
+  const rootRef = useRef<THREE.Group>(null);
+  const steamRef = useRef<THREE.Group>(null);
+  const tiltRef = useRef(0);
+
+  useFrame(({ clock }, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    const targetTilt = isPouring ? -0.46 : 0;
+    tiltRef.current += (targetTilt - tiltRef.current) * (1 - Math.exp(-10 * dt));
+    if (rootRef.current) {
+      rootRef.current.rotation.z = tiltRef.current;
+    }
+
     if (!steamRef.current) return;
+    const clampedSteam = Math.max(0, Math.min(1, steamIntensity));
+    steamRef.current.visible = clampedSteam > 0.04;
+    if (clampedSteam <= 0.04) return;
+
     const t = clock.getElapsedTime();
+    const speed = 0.55 + clampedSteam * 0.75;
     steamRef.current.children.forEach((child, idx) => {
-      const p = (t * 0.65 + idx * 0.33) % 1;
-      child.position.y = p * 0.24;
-      child.position.x = Math.sin(t * 2.2 + idx * 2) * 0.015;
-      child.scale.setScalar(0.5 + p * 0.9);
+      const p = (t * speed + idx * 0.2) % 1;
+      child.position.y = p * (0.22 + clampedSteam * 0.24);
+      child.position.x = Math.sin(t * 2.6 + idx * 1.9) * (0.015 + p * 0.025);
+      child.position.z = Math.cos(t * 2.1 + idx * 1.3) * (0.012 + p * 0.02);
+      child.scale.setScalar((0.45 + p * 1.1) * (0.65 + clampedSteam * 0.6));
       const mat = (child as THREE.Mesh).material as THREE.MeshBasicMaterial;
-      mat.opacity = Math.sin(p * Math.PI) * 0.22;
+      mat.opacity = Math.sin(p * Math.PI) * (0.1 + clampedSteam * 0.28);
     });
   });
 
   return (
-    <group name="teapot_procedural">
+    <group ref={rootRef} name="teapot_procedural">
       {/* Alt Suluk */}
       <mesh position={[0, 0.075, 0]} castShadow>
         <cylinderGeometry args={[0.082, 0.105, 0.15, 18]} />
@@ -157,10 +180,10 @@ export function TeapotProcedural(_props: AssetRenderProps) {
 
       {/* Buhar */}
       <group ref={steamRef} position={[0.115, 0.255, 0]}>
-        {[0, 1, 2].map((idx) => (
+        {[0, 1, 2, 3, 4].map((idx) => (
           <mesh key={idx} userData={{ ignoreRaycast: true }}>
-            <sphereGeometry args={[0.018, 8, 8]} />
-            <meshBasicMaterial color="#ffffff" transparent opacity={0.18} depthWrite={false} />
+            <sphereGeometry args={[0.022, 8, 8]} />
+            <meshBasicMaterial color="#fff9f0" transparent opacity={0.22} depthWrite={false} />
           </mesh>
         ))}
       </group>
@@ -168,10 +191,17 @@ export function TeapotProcedural(_props: AssetRenderProps) {
   );
 }
 
+export interface TeaGlassProceduralProps extends AssetRenderProps {
+  fillLevel?: number;
+  isHot?: boolean;
+}
+
 /**
  * İnce belli Türk çay bardağı (LatheGeometry profili) + çay tabağı + küçük kaşık.
+ * fillLevel (0..1) değerine göre dinamik tavşan kanı çay seviyesi ve sıcak buhar gösterir.
  */
-export function TeaGlassProcedural({ variant }: AssetRenderProps) {
+export function TeaGlassProcedural({ variant, fillLevel, isHot }: TeaGlassProceduralProps) {
+  const steamRef = useRef<THREE.Group>(null);
   const { glassGeo, liquidGeo } = useMemo(() => {
     const outerProfile = [
       new THREE.Vector2(0.0, 0.012),
@@ -181,12 +211,12 @@ export function TeaGlassProcedural({ variant }: AssetRenderProps) {
       new THREE.Vector2(0.029, 0.096), // Üst ağız
     ];
     const innerLiquid = [
-      new THREE.Vector2(0.0, 0.016),
-      new THREE.Vector2(0.019, 0.016),
-      new THREE.Vector2(0.025, 0.036),
-      new THREE.Vector2(0.019, 0.062),
-      new THREE.Vector2(0.024, 0.082),
-      new THREE.Vector2(0.0, 0.082),
+      new THREE.Vector2(0.0, 0.0),
+      new THREE.Vector2(0.019, 0.0),
+      new THREE.Vector2(0.025, 0.02),
+      new THREE.Vector2(0.019, 0.046),
+      new THREE.Vector2(0.024, 0.066),
+      new THREE.Vector2(0.0, 0.066),
     ];
     return {
       glassGeo: new THREE.LatheGeometry(outerProfile, 18),
@@ -194,7 +224,28 @@ export function TeaGlassProcedural({ variant }: AssetRenderProps) {
     };
   }, []);
 
-  const isFilled = variant !== 'empty';
+  const effectiveFill =
+    typeof fillLevel === 'number'
+      ? Math.max(0, Math.min(1, fillLevel))
+      : variant === 'empty'
+        ? 0
+        : 1;
+  const showSteam = (isHot ?? effectiveFill > 0.1) && effectiveFill > 0.05;
+
+  useFrame(({ clock }) => {
+    if (!steamRef.current) return;
+    steamRef.current.visible = showSteam;
+    if (!showSteam) return;
+    const t = clock.getElapsedTime();
+    steamRef.current.children.forEach((child, idx) => {
+      const p = (t * 0.7 + idx * 0.5) % 1;
+      child.position.y = p * 0.12;
+      child.position.x = Math.sin(t * 2.5 + idx * 2.2) * 0.008;
+      child.scale.setScalar(0.5 + p * 0.85);
+      const mat = (child as THREE.Mesh).material as THREE.MeshBasicMaterial;
+      mat.opacity = Math.sin(p * Math.PI) * 0.2;
+    });
+  });
 
   return (
     <group name="tea_glass_procedural">
@@ -208,9 +259,13 @@ export function TeaGlassProcedural({ variant }: AssetRenderProps) {
         <meshStandardMaterial color="#a6281c" roughness={0.35} />
       </mesh>
 
-      {/* Çay Sıvısı (Tavşan Kanı) */}
-      {isFilled && (
-        <mesh geometry={liquidGeo}>
+      {/* Çay Sıvısı (Tavşan Kanı — doluluk oranına göre yükselir/azalır) */}
+      {effectiveFill > 0.01 && (
+        <mesh
+          geometry={liquidGeo}
+          position={[0, 0.016, 0]}
+          scale={[1, Math.max(0.12, effectiveFill), 1]}
+        >
           <meshStandardMaterial
             color="#8a1a0d"
             emissive="#3b0803"
@@ -239,6 +294,16 @@ export function TeaGlassProcedural({ variant }: AssetRenderProps) {
         <boxGeometry args={[0.065, 0.003, 0.01]} />
         <meshStandardMaterial color="#cfd4d8" roughness={0.2} metalness={0.9} />
       </mesh>
+
+      {/* Sıcak Çay Buharı */}
+      <group ref={steamRef} position={[0, 0.1, 0]}>
+        {[0, 1].map((idx) => (
+          <mesh key={idx} userData={{ ignoreRaycast: true }}>
+            <sphereGeometry args={[0.012, 6, 6]} />
+            <meshBasicMaterial color="#fff8ef" transparent opacity={0.16} depthWrite={false} />
+          </mesh>
+        ))}
+      </group>
     </group>
   );
 }

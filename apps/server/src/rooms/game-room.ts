@@ -14,15 +14,25 @@ import {
 import {
   CAFE_PROPS,
   OKEY_SEATS,
+  SOCIAL_CONSTANTS,
+  SURFACE_SLOTS,
+  TEA_STATIONS,
   type BasicAck,
   type ClientToServerEvents,
+  type HeldItemKind,
+  type HeldItemRef,
   type PlayerActionState,
   type PlayerPosePacket,
   type PlayerPosture,
+  type QuickEmoteId,
   type RemotePlayerInfo,
   type RemotePoseEntry,
   type RoomPublicState,
   type ServerToClientEvents,
+  type SurfaceSlotSpec,
+  type TeaCupState,
+  type TeapotBrewStatus,
+  type WorldPropsState,
 } from '@kafe101/shared';
 
 export interface GameRoomTimingOptions {
@@ -31,6 +41,9 @@ export interface GameRoomTimingOptions {
   botStepMs?: number;
   diceSettleMs?: number;
   poseBroadcastMs?: number;
+  brewDurationMs?: number;
+  brewTickMs?: number;
+  slapCooldownMs?: number;
 }
 
 interface RoomPlayerRecord {
@@ -49,6 +62,8 @@ interface RoomPlayerRecord {
   speaking: boolean;
   muted: boolean;
   avatarStyleIndex: number;
+  heldItem: HeldItemRef | null;
+  lastSlapAtMs: number;
   poseDirty: boolean;
 }
 
@@ -56,6 +71,79 @@ const BOT_NAMES = ['Osman Abi', 'Kemal Usta', 'Hasan Dayı', 'Rıza Emmi'] as co
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
+}
+
+function distXZ(a: readonly [number, number, number], b: readonly [number, number, number]): number {
+  return Math.hypot(a[0] - b[0], a[2] - b[2]);
+}
+
+function createInitialWorldProps(): WorldPropsState {
+  return {
+    teapot: {
+      id: 'main_teapot',
+      location: 'counter',
+      holderId: null,
+      waterLevel: 100,
+      brewProgress: 0,
+      brewStatus: 'cold',
+      temperature: 24,
+      isBrewed: false,
+      pouringUntilMs: null,
+    },
+    tray: {
+      id: 'main_tray',
+      location: 'counter',
+      holderId: null,
+      surfaceSlotId: null,
+    },
+    glasses: [
+      {
+        id: 'glass_0',
+        location: 'counter',
+        holderId: null,
+        surfaceSlotId: 'counter_glass_0',
+        fillLevel: 0,
+        temperature: 24,
+      },
+      {
+        id: 'glass_1',
+        location: 'counter',
+        holderId: null,
+        surfaceSlotId: 'counter_glass_1',
+        fillLevel: 0,
+        temperature: 24,
+      },
+      {
+        id: 'glass_2',
+        location: 'counter',
+        holderId: null,
+        surfaceSlotId: 'counter_glass_2',
+        fillLevel: 0,
+        temperature: 24,
+      },
+      {
+        id: 'glass_3',
+        location: 'counter',
+        holderId: null,
+        surfaceSlotId: 'counter_glass_3',
+        fillLevel: 0,
+        temperature: 24,
+      },
+    ],
+  };
+}
+
+function computeBrewStatus(
+  location: 'counter' | 'stove' | 'held',
+  brewProgress: number,
+  waterLevel: number,
+  temperature: number
+): TeapotBrewStatus {
+  if (brewProgress >= 100 && waterLevel >= 15) return 'brewed';
+  if ((location === 'stove' && waterLevel >= 15) || temperature >= 40 || brewProgress > 0) {
+    return 'heating';
+  }
+  return 'cold';
 }
 
 function makeSeededRandom(): number {
@@ -113,6 +201,7 @@ export class GameRoom {
     3: null,
   };
   private doorOpen = false;
+  private props: WorldPropsState = createInitialWorldProps();
   private gameState: GameState | null = null;
   private diceRolling = false;
   private diceNonce = 0;
@@ -120,6 +209,7 @@ export class GameRoom {
   private lastActionLog: string | undefined;
 
   private poseTimer: ReturnType<typeof setInterval> | null = null;
+  private teaTimer: ReturnType<typeof setInterval> | null = null;
   private turnTimer: ReturnType<typeof setTimeout> | null = null;
   private botTimer: ReturnType<typeof setTimeout> | null = null;
   private diceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -141,6 +231,9 @@ export class GameRoom {
       botStepMs: timing?.botStepMs ?? 650,
       diceSettleMs: timing?.diceSettleMs ?? 1100,
       poseBroadcastMs: timing?.poseBroadcastMs ?? 50,
+      brewDurationMs: timing?.brewDurationMs ?? SOCIAL_CONSTANTS.brewDurationMs,
+      brewTickMs: timing?.brewTickMs ?? 1000,
+      slapCooldownMs: timing?.slapCooldownMs ?? SOCIAL_CONSTANTS.slapCooldownMs,
     };
 
     const hostRecord = this.createHumanRecord(hostName, hostSocketId);
@@ -150,6 +243,10 @@ export class GameRoom {
     this.poseTimer = setInterval(() => {
       this.flushPosesSnapshot();
     }, this.timing.poseBroadcastMs);
+
+    this.teaTimer = setInterval(() => {
+      this.tickTeaSimulation();
+    }, this.timing.brewTickMs);
   }
 
   private createHumanRecord(displayName: string, socketId: string): RoomPlayerRecord {
@@ -172,6 +269,8 @@ export class GameRoom {
       speaking: false,
       muted: true,
       avatarStyleIndex: idx % 4,
+      heldItem: null,
+      lastSlapAtMs: 0,
       poseDirty: true,
     };
   }
@@ -207,6 +306,7 @@ export class GameRoom {
         speaking: p.speaking,
         muted: p.muted,
         avatarStyleIndex: p.avatarStyleIndex,
+        heldItem: p.heldItem ? { ...p.heldItem } : null,
       });
     }
 
@@ -218,6 +318,15 @@ export class GameRoom {
       doorOpen: this.doorOpen,
       matchActive: this.gameState !== null && this.gameState.phase !== 'LOBBY',
       turnDeadlineMs: this.turnDeadlineMs,
+      props: this.clonePropsState(),
+    };
+  }
+
+  private clonePropsState(): WorldPropsState {
+    return {
+      teapot: { ...this.props.teapot },
+      tray: { ...this.props.tray },
+      glasses: this.props.glasses.map((g) => ({ ...g })),
     };
   }
 
@@ -291,6 +400,9 @@ export class GameRoom {
     player.socketId = null;
     player.speaking = false;
 
+    // Bağlantısı kopan oyuncunun elindeki nesneyi güvenli şekilde geri bırak (kilitlenmesin)
+    this.releaseHeldItemSafe(player);
+
     // Maç aktif değilse koltuğu serbest bırak
     if (!this.gameState && player.seatIndex !== null) {
       this.seatOwners[player.seatIndex] = null;
@@ -325,6 +437,8 @@ export class GameRoom {
   public leavePlayer(playerId: string): void {
     const player = this.players.get(playerId);
     if (!player) return;
+
+    this.releaseHeldItemSafe(player);
 
     if (!this.gameState && player.seatIndex !== null) {
       this.seatOwners[player.seatIndex] = null;
@@ -443,6 +557,645 @@ export class GameRoom {
     this.doorOpen = !this.doorOpen;
     this.broadcastRoomState();
     return { ok: true };
+  }
+
+  // =========================================================================
+  // FAZ 5: ELDE TAŞIMA, ÇAY DEMLEME/DOLDURMA/İÇME/İKRAM & SOSYAL ETKİLEŞİM
+  // =========================================================================
+
+  private getSlotSpec(slotId: string | null | undefined): SurfaceSlotSpec | undefined {
+    if (!slotId) return undefined;
+    return SURFACE_SLOTS.find((s) => s.id === slotId);
+  }
+
+  private isSlotOccupied(slotId: string): boolean {
+    if (this.props.tray.location === 'surface' && this.props.tray.surfaceSlotId === slotId) {
+      return true;
+    }
+    return this.props.glasses.some(
+      (g) => (g.location === 'counter' || g.location === 'surface') && g.surfaceSlotId === slotId
+    );
+  }
+
+  private getTeapotWorldPosition(): [number, number, number] {
+    const t = this.props.teapot;
+    if (t.location === 'stove') {
+      return [...TEA_STATIONS.stoveBurnerPos];
+    }
+    if (t.location === 'held' && t.holderId) {
+      const holder = this.players.get(t.holderId);
+      if (holder) {
+        return [holder.position[0], holder.position[1] + 1.15, holder.position[2]];
+      }
+    }
+    return [...TEA_STATIONS.counterTeapotPos];
+  }
+
+  private getTrayWorldPosition(): [number, number, number] {
+    const tr = this.props.tray;
+    if (tr.location === 'held' && tr.holderId) {
+      const holder = this.players.get(tr.holderId);
+      if (holder) {
+        return [holder.position[0], holder.position[1] + 1.15, holder.position[2]];
+      }
+    }
+    if (tr.location === 'surface' && tr.surfaceSlotId) {
+      const slot = this.getSlotSpec(tr.surfaceSlotId);
+      if (slot) return [...slot.position];
+    }
+    return [...TEA_STATIONS.counterTrayPos];
+  }
+
+  private getGlassWorldPosition(glass: TeaCupState): [number, number, number] {
+    if (glass.location === 'held' && glass.holderId) {
+      const holder = this.players.get(glass.holderId);
+      if (holder) {
+        return [holder.position[0], holder.position[1] + 1.15, holder.position[2]];
+      }
+    }
+    if (glass.surfaceSlotId) {
+      const slot = this.getSlotSpec(glass.surfaceSlotId);
+      if (slot) return [...slot.position];
+    }
+    return [...SURFACE_SLOTS[0]!.position];
+  }
+
+  private findFreeSlotNear(
+    origin: readonly [number, number, number],
+    maxDist: number,
+    filterSurface?: 'counter' | 'non_counter'
+  ): SurfaceSlotSpec | null {
+    let best: SurfaceSlotSpec | null = null;
+    let bestDist = Infinity;
+
+    for (const slot of SURFACE_SLOTS) {
+      if (this.isSlotOccupied(slot.id)) continue;
+      if (filterSurface === 'counter' && slot.surface !== 'counter') continue;
+      if (filterSurface === 'non_counter' && slot.surface === 'counter') continue;
+      const d = distXZ(origin, slot.position);
+      if (d <= maxDist && d < bestDist) {
+        bestDist = d;
+        best = slot;
+      }
+    }
+    return best;
+  }
+
+  private releaseHeldItemSafe(player: RoomPlayerRecord): void {
+    const held = player.heldItem;
+    if (!held) return;
+
+    if (held.kind === 'teapot' && this.props.teapot.holderId === player.playerId) {
+      this.props.teapot.location = 'counter';
+      this.props.teapot.holderId = null;
+      this.props.teapot.pouringUntilMs = null;
+    } else if (held.kind === 'tea_tray' && this.props.tray.holderId === player.playerId) {
+      this.props.tray.location = 'counter';
+      this.props.tray.holderId = null;
+      this.props.tray.surfaceSlotId = null;
+    } else if (held.kind === 'tea_glass') {
+      const glass = this.props.glasses.find(
+        (g) => g.id === held.id && g.holderId === player.playerId
+      );
+      if (glass) {
+        const freeSlot =
+          this.findFreeSlotNear(TEA_STATIONS.counterTeapotPos, 20, 'counter') ??
+          this.findFreeSlotNear(player.position, 20);
+        glass.holderId = null;
+        glass.surfaceSlotId = freeSlot?.id ?? 'counter_glass_0';
+        glass.location = freeSlot?.surface === 'counter' ? 'counter' : 'surface';
+      }
+    }
+
+    player.heldItem = null;
+    this.broadcastPropsState();
+  }
+
+  public pickupProp(playerId: string, kind: HeldItemKind, id: string): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, error: 'Oyuncu odada değil.' };
+    if (player.heldItem !== null) {
+      return { ok: false, error: 'Elinizde zaten bir nesne var. Önce [G] veya [Q] ile bırakın.' };
+    }
+
+    if (kind === 'teapot') {
+      if (id !== this.props.teapot.id) return { ok: false, error: 'Çaydanlık bulunamadı.' };
+      if (this.props.teapot.location === 'held' && this.props.teapot.holderId !== null) {
+        return { ok: false, error: 'Çaydanlık şu an başka bir oyuncunun elinde.' };
+      }
+      const pos = this.getTeapotWorldPosition();
+      if (distXZ(player.position, pos) > 3.4) {
+        return { ok: false, error: 'Çaydanlığa biraz daha yaklaşın.' };
+      }
+      this.props.teapot.location = 'held';
+      this.props.teapot.holderId = playerId;
+      player.heldItem = { kind: 'teapot', id: this.props.teapot.id };
+    } else if (kind === 'tea_tray') {
+      if (id !== this.props.tray.id) return { ok: false, error: 'Tepsi bulunamadı.' };
+      if (this.props.tray.location === 'held' && this.props.tray.holderId !== null) {
+        return { ok: false, error: 'Tepsi şu an başka bir oyuncunun elinde.' };
+      }
+      const pos = this.getTrayWorldPosition();
+      if (distXZ(player.position, pos) > 3.4) {
+        return { ok: false, error: 'Tepsiye biraz daha yaklaşın.' };
+      }
+      this.props.tray.location = 'held';
+      this.props.tray.holderId = playerId;
+      this.props.tray.surfaceSlotId = null;
+      player.heldItem = { kind: 'tea_tray', id: this.props.tray.id };
+    } else {
+      const glass = this.props.glasses.find((g) => g.id === id);
+      if (!glass) return { ok: false, error: 'Bardak bulunamadı.' };
+      if (glass.location === 'held' && glass.holderId !== null) {
+        return { ok: false, error: 'Bu bardak başka bir oyuncunun elinde.' };
+      }
+      const pos = this.getGlassWorldPosition(glass);
+      if (distXZ(player.position, pos) > 3.4) {
+        return { ok: false, error: 'Bardağa biraz daha yaklaşın.' };
+      }
+      glass.location = 'held';
+      glass.holderId = playerId;
+      glass.surfaceSlotId = null;
+      player.heldItem = { kind: 'tea_glass', id: glass.id };
+    }
+
+    if (!player.isPhysicallySeated) {
+      player.actionState = 'holding_item';
+      player.poseDirty = true;
+    }
+
+    this.broadcastPropsState();
+    this.broadcastRoomState();
+    return { ok: true };
+  }
+
+  public placeProp(
+    playerId: string,
+    targetSurface: 'stove' | 'counter' | 'surface',
+    slotId?: string
+  ): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, error: 'Oyuncu odada değil.' };
+    if (!player.heldItem) return { ok: false, error: 'Elinizde bırakılacak bir nesne yok.' };
+
+    const held = player.heldItem;
+    const maxDrop = SOCIAL_CONSTANTS.dropMaxDistance + 0.8;
+
+    if (held.kind === 'teapot') {
+      if (targetSurface === 'stove') {
+        if (distXZ(player.position, TEA_STATIONS.stoveBurnerPos) > maxDrop) {
+          return { ok: false, error: 'Odun sobasına biraz daha yaklaşın.' };
+        }
+        this.props.teapot.location = 'stove';
+        this.props.teapot.holderId = null;
+        this.props.teapot.brewStatus = computeBrewStatus(
+          'stove',
+          this.props.teapot.brewProgress,
+          this.props.teapot.waterLevel,
+          this.props.teapot.temperature
+        );
+      } else {
+        // Çaydanlık soba dışında yalnızca çay ocağı tezgâhına bırakılabilir
+        const nearStove =
+          targetSurface === 'surface' &&
+          distXZ(player.position, TEA_STATIONS.stoveBurnerPos) <= maxDrop;
+        const nearCounter = distXZ(player.position, TEA_STATIONS.counterTeapotPos) <= maxDrop;
+
+        if (nearStove && !nearCounter) {
+          this.props.teapot.location = 'stove';
+          this.props.teapot.holderId = null;
+          this.props.teapot.brewStatus = computeBrewStatus(
+            'stove',
+            this.props.teapot.brewProgress,
+            this.props.teapot.waterLevel,
+            this.props.teapot.temperature
+          );
+        } else if (nearCounter) {
+          this.props.teapot.location = 'counter';
+          this.props.teapot.holderId = null;
+          // Su bittiyse tezgâha konduğunda otomatik taze su doldur
+          if (this.props.teapot.waterLevel < 15) {
+            this.props.teapot.waterLevel = 100;
+            this.props.teapot.brewProgress = 0;
+            this.props.teapot.temperature = 24;
+            this.props.teapot.isBrewed = false;
+            this.props.teapot.brewStatus = 'cold';
+          }
+        } else {
+          return {
+            ok: false,
+            error: 'Çaydanlığı odun sobasına veya çay ocağı tezgâhına bırakabilirsiniz.',
+          };
+        }
+      }
+    } else if (held.kind === 'tea_tray') {
+      if (targetSurface === 'counter') {
+        if (distXZ(player.position, TEA_STATIONS.counterTrayPos) > maxDrop) {
+          return { ok: false, error: 'Çay tezgâhına biraz daha yaklaşın.' };
+        }
+        this.props.tray.location = 'counter';
+        this.props.tray.holderId = null;
+        this.props.tray.surfaceSlotId = null;
+      } else {
+        let slot: SurfaceSlotSpec | null = null;
+        if (slotId) {
+          const requested = this.getSlotSpec(slotId);
+          if (
+            requested &&
+            !this.isSlotOccupied(requested.id) &&
+            distXZ(player.position, requested.position) <= maxDrop
+          ) {
+            slot = requested;
+          }
+        }
+        if (!slot) {
+          if (distXZ(player.position, TEA_STATIONS.counterTrayPos) <= maxDrop) {
+            this.props.tray.location = 'counter';
+            this.props.tray.holderId = null;
+            this.props.tray.surfaceSlotId = null;
+          } else {
+            slot = this.findFreeSlotNear(player.position, maxDrop);
+            if (!slot) {
+              return { ok: false, error: 'Tepsiyi bırakabileceğiniz uygun bir masa/tezgâh yok.' };
+            }
+          }
+        }
+        if (slot) {
+          this.props.tray.location = slot.surface === 'counter' ? 'counter' : 'surface';
+          this.props.tray.holderId = null;
+          this.props.tray.surfaceSlotId = slot.surface === 'counter' ? null : slot.id;
+        }
+      }
+    } else {
+      const glass = this.props.glasses.find((g) => g.id === held.id);
+      if (!glass) {
+        player.heldItem = null;
+        this.broadcastRoomState();
+        return { ok: false, error: 'Bardak bulunamadı.' };
+      }
+
+      let chosen: SurfaceSlotSpec | null = null;
+      if (slotId) {
+        const requested = this.getSlotSpec(slotId);
+        if (
+          requested &&
+          !this.isSlotOccupied(requested.id) &&
+          distXZ(player.position, requested.position) <= maxDrop
+        ) {
+          chosen = requested;
+        }
+      }
+      if (!chosen) {
+        chosen = this.findFreeSlotNear(
+          player.position,
+          maxDrop,
+          targetSurface === 'counter' ? 'counter' : undefined
+        );
+      }
+      if (!chosen) {
+        return {
+          ok: false,
+          error: 'Bardağı bırakmak için bir masaya veya çay tezgâhına yaklaşın.',
+        };
+      }
+      glass.holderId = null;
+      glass.surfaceSlotId = chosen.id;
+      glass.location = chosen.surface === 'counter' ? 'counter' : 'surface';
+    }
+
+    player.heldItem = null;
+    if (!player.isPhysicallySeated && player.actionState === 'holding_item') {
+      player.actionState = 'idle';
+      player.poseDirty = true;
+    }
+
+    this.broadcastPropsState();
+    this.broadcastRoomState();
+    return { ok: true };
+  }
+
+  public pourTea(playerId: string, glassId?: string): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, error: 'Oyuncu odada değil.' };
+
+    const teapot = this.props.teapot;
+    if (!teapot.isBrewed || teapot.brewStatus !== 'brewed') {
+      return {
+        ok: false,
+        error:
+          teapot.location === 'stove'
+            ? `Çay henüz demlenmedi (%${Math.round(teapot.brewProgress)}).`
+            : 'Çay henüz demlenmedi! Önce çaydanlığı odun sobasına koyun.',
+      };
+    }
+    if (teapot.waterLevel < 15) {
+      return { ok: false, error: 'Çaydanlıkta su bitti — tezgâha bırakıp tazeleyin.' };
+    }
+
+    let targetGlass: TeaCupState | undefined;
+
+    if (player.heldItem?.kind === 'tea_glass') {
+      // Akış A: Oyuncu elinde bardakla demlenmiş çaydanlığa yaklaştı
+      if (teapot.location === 'held' && teapot.holderId !== playerId) {
+        return { ok: false, error: 'Çaydanlık başka bir oyuncunun elinde.' };
+      }
+      const potPos = this.getTeapotWorldPosition();
+      if (distXZ(player.position, potPos) > 3.2) {
+        return { ok: false, error: 'Çay doldurmak için çaydanlığa yaklaşın.' };
+      }
+      targetGlass = this.props.glasses.find((g) => g.id === player.heldItem?.id);
+    } else if (player.heldItem?.kind === 'teapot') {
+      // Akış B: Oyuncu elinde demlenmiş çaydanlıkla masa/tezgâhtaki bardağa dolduruyor
+      targetGlass = glassId
+        ? this.props.glasses.find((g) => g.id === glassId)
+        : this.props.glasses.find(
+            (g) => g.location !== 'held' && g.fillLevel < 0.99 && distXZ(player.position, this.getGlassWorldPosition(g)) <= 3.2
+          );
+      if (!targetGlass) {
+        return { ok: false, error: 'Yakında doldurulacak boş bir çay bardağı yok.' };
+      }
+      if (distXZ(player.position, this.getGlassWorldPosition(targetGlass)) > 3.2) {
+        return { ok: false, error: 'Bardağa biraz daha yaklaşın.' };
+      }
+    } else {
+      return {
+        ok: false,
+        error: 'Çay doldurmak için elinize bir çay bardağı veya demlenmiş çaydanlığı alın.',
+      };
+    }
+
+    if (!targetGlass) return { ok: false, error: 'Hedef çay bardağı bulunamadı.' };
+    if (targetGlass.fillLevel >= 0.99) {
+      return { ok: false, error: 'Bu bardak zaten ağzına kadar dolu!' };
+    }
+
+    targetGlass.fillLevel = 1;
+    targetGlass.temperature = Math.max(84, teapot.temperature - 5);
+    teapot.waterLevel = Math.max(0, teapot.waterLevel - 20);
+    teapot.pouringUntilMs = Date.now() + SOCIAL_CONSTANTS.pourDurationMs;
+
+    if (teapot.waterLevel < 15) {
+      teapot.isBrewed = false;
+      teapot.brewProgress = 0;
+      teapot.brewStatus = 'cold';
+    }
+
+    const pos = this.getGlassWorldPosition(targetGlass);
+    this.io.to(this.roomCode).emit('tea:poured', {
+      actorId: playerId,
+      glassId: targetGlass.id,
+      position: pos,
+      durationMs: SOCIAL_CONSTANTS.pourDurationMs,
+    });
+    this.broadcastPropsState();
+    return { ok: true };
+  }
+
+  public sipTea(playerId: string, glassId?: string): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, error: 'Oyuncu odada değil.' };
+
+    let glass: TeaCupState | undefined;
+    if (player.heldItem?.kind === 'tea_glass') {
+      glass = this.props.glasses.find((g) => g.id === player.heldItem?.id);
+    } else if (glassId) {
+      const candidate = this.props.glasses.find((g) => g.id === glassId);
+      if (candidate && candidate.location !== 'held') {
+        const gPos = this.getGlassWorldPosition(candidate);
+        if (distXZ(player.position, gPos) <= 2.4) {
+          glass = candidate;
+        }
+      }
+    } else if (player.isPhysicallySeated && player.seatIndex !== null) {
+      const coasterId = `okey_coaster_${player.seatIndex}`;
+      glass = this.props.glasses.find(
+        (g) => g.location === 'surface' && g.surfaceSlotId === coasterId
+      );
+    }
+
+    if (!glass) {
+      return { ok: false, error: 'Yudumlamak için elinizde veya önünüzde bir çay bardağı olmalı.' };
+    }
+    if (glass.fillLevel <= 0.01) {
+      return { ok: false, error: 'Bardakta çay kalmadı!' };
+    }
+
+    glass.fillLevel = Math.max(0, Number((glass.fillLevel - 0.25).toFixed(2)));
+    const pos = this.getGlassWorldPosition(glass);
+
+    this.io.to(this.roomCode).emit('tea:sipped', {
+      actorId: playerId,
+      actorName: player.displayName,
+      glassId: glass.id,
+      fillLevel: glass.fillLevel,
+      position: pos,
+    });
+    this.broadcastPropsState();
+    return { ok: true };
+  }
+
+  public offerTea(playerId: string, targetPlayerId: string): BasicAck {
+    const offerer = this.players.get(playerId);
+    const target = this.players.get(targetPlayerId);
+    if (!offerer) return { ok: false, error: 'Oyuncu odada değil.' };
+    if (!target || !target.connected) return { ok: false, error: 'Hedef oyuncu bulunamadı.' };
+    if (playerId === targetPlayerId) return { ok: false, error: 'Kendinize çay ikram edemezsiniz.' };
+
+    if (offerer.heldItem?.kind !== 'tea_glass') {
+      return { ok: false, error: 'İkram etmek için elinizde dolu bir çay bardağı olmalı.' };
+    }
+    const glass = this.props.glasses.find((g) => g.id === offerer.heldItem?.id);
+    if (!glass || glass.fillLevel <= 0.05) {
+      return { ok: false, error: 'Boş bardak ikram edilmez, önce çay doldurun!' };
+    }
+
+    if (distXZ(offerer.position, target.position) > SOCIAL_CONSTANTS.offerMaxDistance + 0.7) {
+      return { ok: false, error: 'Çay ikram etmek için oyuncuya biraz daha yaklaşın.' };
+    }
+
+    // Hedef masada oturuyorsa öncelikle kendi bardak altlığına koy
+    let placedOnCoaster = false;
+    if (target.isPhysicallySeated && target.seatIndex !== null) {
+      const coasterId = `okey_coaster_${target.seatIndex}`;
+      if (!this.isSlotOccupied(coasterId)) {
+        glass.location = 'surface';
+        glass.holderId = null;
+        glass.surfaceSlotId = coasterId;
+        placedOnCoaster = true;
+      }
+    }
+
+    if (!placedOnCoaster) {
+      if (target.heldItem === null) {
+        glass.location = 'held';
+        glass.holderId = target.playerId;
+        glass.surfaceSlotId = null;
+        target.heldItem = { kind: 'tea_glass', id: glass.id };
+        if (!target.isPhysicallySeated) {
+          target.actionState = 'holding_item';
+          target.poseDirty = true;
+        }
+      } else {
+        const nearbySlot = this.findFreeSlotNear(target.position, 2.2);
+        if (!nearbySlot) {
+          return { ok: false, error: `${target.displayName} oyuncusunun eli dolu!` };
+        }
+        glass.location = nearbySlot.surface === 'counter' ? 'counter' : 'surface';
+        glass.holderId = null;
+        glass.surfaceSlotId = nearbySlot.id;
+      }
+    }
+
+    offerer.heldItem = null;
+    if (!offerer.isPhysicallySeated && offerer.actionState === 'holding_item') {
+      offerer.actionState = 'idle';
+      offerer.poseDirty = true;
+    }
+
+    const pos = this.getGlassWorldPosition(glass);
+    this.io.to(this.roomCode).emit('tea:offered', {
+      fromPlayerId: offerer.playerId,
+      fromName: offerer.displayName,
+      toPlayerId: target.playerId,
+      toName: target.displayName,
+      glassId: glass.id,
+      position: pos,
+    });
+    this.broadcastPropsState();
+    this.broadcastRoomState();
+    return { ok: true };
+  }
+
+  public slapPlayer(attackerId: string, targetPlayerId: string): BasicAck {
+    const attacker = this.players.get(attackerId);
+    const target = this.players.get(targetPlayerId);
+    if (!attacker) return { ok: false, error: 'Oyuncu odada değil.' };
+    if (!target || !target.connected) return { ok: false, error: 'Hedef oyuncu bulunamadı.' };
+    if (attackerId === targetPlayerId) return { ok: false, error: 'Kendinize şaplak atamazsınız.' };
+
+    const now = Date.now();
+    const elapsed = now - attacker.lastSlapAtMs;
+    if (elapsed < this.timing.slapCooldownMs) {
+      const waitSec = Math.ceil((this.timing.slapCooldownMs - elapsed) / 1000);
+      return { ok: false, error: `Biraz sakin ol! (${waitSec} sn bekle)` };
+    }
+
+    const dist = distXZ(attacker.position, target.position);
+    if (dist > SOCIAL_CONSTANTS.slapMaxDistance + 0.45) {
+      return { ok: false, error: 'Şaplak atmak için oyuncuya daha çok yaklaşmalısın (<= 1.8m).' };
+    }
+
+    attacker.lastSlapAtMs = now;
+    const hitPos: [number, number, number] = [
+      (attacker.position[0] + target.position[0]) * 0.5,
+      target.position[1] + (target.isPhysicallySeated ? 1.05 : 1.5),
+      (attacker.position[2] + target.position[2]) * 0.5,
+    ];
+
+    this.io.to(this.roomCode).emit('social:slapped', {
+      attackerId: attacker.playerId,
+      attackerName: attacker.displayName,
+      targetId: target.playerId,
+      targetName: target.displayName,
+      position: hitPos,
+      timestampMs: now,
+    });
+    return { ok: true };
+  }
+
+  public wave(playerId: string): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, error: 'Oyuncu odada değil.' };
+
+    this.io.to(this.roomCode).emit('social:emoted', {
+      playerId: player.playerId,
+      displayName: player.displayName,
+      kind: 'wave',
+      text: 'Selamünaleyküm! 👋',
+      position: [player.position[0], player.position[1] + 1.5, player.position[2]],
+      timestampMs: Date.now(),
+    });
+    return { ok: true };
+  }
+
+  public sendQuickEmote(playerId: string, emoteId: QuickEmoteId): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, error: 'Oyuncu odada değil.' };
+
+    const text = SOCIAL_CONSTANTS.quickEmotes[emoteId];
+    if (!text) return { ok: false, error: 'Geçersiz reaksiyon.' };
+
+    this.io.to(this.roomCode).emit('social:emoted', {
+      playerId: player.playerId,
+      displayName: player.displayName,
+      kind: 'quick',
+      emoteId,
+      text,
+      position: [player.position[0], player.position[1] + 1.5, player.position[2]],
+      timestampMs: Date.now(),
+    });
+    return { ok: true };
+  }
+
+  private tickTeaSimulation(): void {
+    if (this.destroyed) return;
+    const now = Date.now();
+    const dtSec = this.timing.brewTickMs / 1000;
+    const pot = this.props.teapot;
+    let changed = false;
+
+    if (pot.pouringUntilMs !== null && now >= pot.pouringUntilMs) {
+      pot.pouringUntilMs = null;
+      changed = true;
+    }
+
+    if (pot.location === 'stove' && pot.waterLevel >= 15) {
+      const progressPerSec = 100 / Math.max(0.1, this.timing.brewDurationMs / 1000);
+      const nextProgress = Math.min(100, Number((pot.brewProgress + progressPerSec * dtSec).toFixed(2)));
+      const nextTemp = Math.min(99, Number((pot.temperature + 5.2 * dtSec).toFixed(1)));
+      const nextBrewed = nextProgress >= 100;
+      const nextStatus = computeBrewStatus('stove', nextProgress, pot.waterLevel, nextTemp);
+
+      if (
+        nextProgress !== pot.brewProgress ||
+        nextTemp !== pot.temperature ||
+        nextBrewed !== pot.isBrewed ||
+        nextStatus !== pot.brewStatus
+      ) {
+        pot.brewProgress = nextProgress;
+        pot.temperature = nextTemp;
+        pot.isBrewed = nextBrewed;
+        pot.brewStatus = nextStatus;
+        changed = true;
+      }
+    } else if (pot.temperature > 24) {
+      const nextTemp = Math.max(24, Number((pot.temperature - 0.35 * dtSec).toFixed(1)));
+      const nextStatus = computeBrewStatus(pot.location, pot.brewProgress, pot.waterLevel, nextTemp);
+      if (nextTemp !== pot.temperature || nextStatus !== pot.brewStatus) {
+        pot.temperature = nextTemp;
+        pot.brewStatus = nextStatus;
+        changed = true;
+      }
+    }
+
+    for (const glass of this.props.glasses) {
+      if (glass.fillLevel > 0 && glass.temperature > 26) {
+        const nextGlassTemp = Math.max(26, Number((glass.temperature - 0.25 * dtSec).toFixed(1)));
+        if (nextGlassTemp !== glass.temperature) {
+          glass.temperature = nextGlassTemp;
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) {
+      this.broadcastPropsState();
+    }
+  }
+
+  public broadcastPropsState(): void {
+    if (this.destroyed) return;
+    this.io.to(this.roomCode).emit('props:state', this.clonePropsState());
   }
 
   public updateVoiceState(playerId: string, speaking: boolean, muted: boolean): void {
@@ -833,6 +1586,10 @@ export class GameRoom {
     if (this.poseTimer) {
       clearInterval(this.poseTimer);
       this.poseTimer = null;
+    }
+    if (this.teaTimer) {
+      clearInterval(this.teaTimer);
+      this.teaTimer = null;
     }
     this.clearGameTimers();
   }
