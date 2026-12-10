@@ -1,9 +1,10 @@
 # KAFE 101
 
-Tarayıcı tabanlı, 4 oyunculu, 3D First-Person (FPS) Türk Kahvehanesi sosyal simülasyonu ve sunucu-yetkili tam kurallı 101 Okey oyunu.
+Tarayıcı tabanlı, 4 oyunculu, 3D First-Person (FPS) Türk Kahvehanesi sosyal simülasyonu, çay demleme & şakalaşma mekanikleri, 3D uzamsal ses/WebRTC sesli sohbet ve sunucu-yetkili tam kurallı 101 Okey oyunu.
 
 ## Dokümantasyon
 
+- [Canlı Yayın ve Deploy Rehberi (`DEPLOY.md`)](./DEPLOY.md) — **Vercel + Render.com / Fly.io / Cloudflare Tunnel**
 - [Teknik Mimari (`docs/ARCHITECTURE.md`)](./docs/ARCHITECTURE.md)
 - [101 Okey Kuralları & Motor Tasarımı (`docs/OKEY_101_RULES.md`)](./docs/OKEY_101_RULES.md)
 - [Aşamalı Geliştirme Planı (`docs/IMPLEMENTATION_PLAN.md`)](./docs/IMPLEMENTATION_PLAN.md)
@@ -26,22 +27,15 @@ npm run typecheck
 npm run build
 ```
 
-## Cloudflare Tunnel + Vercel Bağlantısı
+## Kontroller
 
-1. Yerel sunucuyu başlatın: `npm run dev:server`
-2. Cloudflare Tunnel açın: `cloudflared tunnel --url http://localhost:3001`
-3. Vercel üzerinde `apps/web` dizinini yayınlayın ve aşağıdaki öncelik sırasıyla sunucuya bağlanın:
-   - URL parametresi: `https://<proje>.vercel.app/?server=wss://<tunel-adresi>.trycloudflare.com`
-   - Giriş ekranı sağ üst köşedeki **Sunucu ⚙** ayarı (`localStorage`)
-   - `NEXT_PUBLIC_WS_URL` ortam değişkeni
-
-## Kontroller (Faz 1)
-
-- **W A S D**: Yürüme
-- **Shift**: Koşma
-- **Space**: Zıplama
-- **E**: Etkileşim (Kapıyı aç/kapat, Okey masası sandalyelerine otur)
+- **W A S D / Shift / Space**: Yürüme, koşma ve zıplama
+- **E**: Etkileşim (Kapı, sandalyeye oturma, çaydanlık/bardak/tepsi alma, sobaya koyma, çay doldurma, çay ikramı)
+- **G / Q**: Eldeki nesneyi uygun yüzeye (soba, tezgâh, masa) bırakma
+- **F**: Masadan kalkma / ayaktayken eldeki çayı yudumlama (**T**: masada otururken bardak altlığındaki çayı yudumlama)
+- **R**: Ayaktayken yakın oyuncuya (`<= 1.8m`) şaplak atma / otururken kamerayı masaya odaklama
 - **Sağ Tık (Basılı Tut)**: Masada otururken etrafa bakma
-- **R**: Masada otururken kamerayı tekrar masaya odaklama
-- **F**: Masadan ayağa kalkma
-- **ESC**: Duraklatma menüsü
+- **H / 1–4**: Selam (el sallama) ve hızlı kahvehane reaksiyonları
+- **M / V**: Mikrofon aç/kapa ve bas-konuş (WebRTC konumsal sesli sohbet)
+- **TAB**: Kahvehane Adisyon / Yazboz skor kağıdını aç/kapa
+- **ESC**: Grafik kalitesi, ses seviyeleri, fare hassasiyeti, tuş rehberi ve odadan ayrılma menüsü

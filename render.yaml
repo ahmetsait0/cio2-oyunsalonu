@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: kafe101-server
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm install && npm --workspace=@kafe101/okey-engine run build && npm --workspace=@kafe101/shared run build && npm --workspace=@kafe101/server run build
+    startCommand: npm --workspace=@kafe101/server run start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ALLOWED_ORIGINS
+        sync: false

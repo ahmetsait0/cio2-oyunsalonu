@@ -277,3 +277,39 @@ export function getDieMaterials(): THREE.MeshStandardMaterial[] {
   }
   return cachedDieMaterials;
 }
+
+/**
+ * Tüm paylaşılan Okey taşı ve zar geometrilerini, materyallerini ve CanvasTexture'larını GPU'dan temizler.
+ */
+export function disposeTileResources(): void {
+  for (const mat of faceMaterialCache.values()) {
+    mat.map?.dispose();
+    mat.dispose();
+  }
+  faceMaterialCache.clear();
+
+  for (const mat of dieMaterialCache.values()) {
+    mat.map?.dispose();
+    mat.dispose();
+  }
+  dieMaterialCache.clear();
+  cachedDieMaterials = null;
+
+  if (sharedTileBackMat) {
+    sharedTileBackMat.map?.dispose();
+    sharedTileBackMat.dispose();
+    sharedTileBackMat = null;
+  }
+  if (sharedTileSideMat) {
+    sharedTileSideMat.dispose();
+    sharedTileSideMat = null;
+  }
+  if (sharedTileGeometry) {
+    sharedTileGeometry.dispose();
+    sharedTileGeometry = null;
+  }
+  if (sharedDieGeometry) {
+    sharedDieGeometry.dispose();
+    sharedDieGeometry = null;
+  }
+}

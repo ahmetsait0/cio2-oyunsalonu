@@ -41,7 +41,22 @@ class SpatialVoiceManager {
   private vadTimer: ReturnType<typeof setInterval> | null = null;
   private lastEmittedSpeaking = false;
   private lastEmittedMuted = true;
+  private voiceVolume = 1.0;
   private listenersBoundSocket: TypedKafeSocket | null = null;
+
+  public setVoiceVolume(volume: number): void {
+    this.voiceVolume = Math.max(0, Math.min(1, volume));
+    const ctx = this.audioCtx;
+    for (const entry of this.peers.values()) {
+      if (entry.gainNode) {
+        if (ctx) {
+          entry.gainNode.gain.setTargetAtTime(this.voiceVolume, ctx.currentTime, 0.04);
+        } else {
+          entry.gainNode.gain.value = this.voiceVolume;
+        }
+      }
+    }
+  }
 
   public bindSocket(socket: TypedKafeSocket, localPlayerId: string): void {
     this.localPlayerId = localPlayerId;
@@ -429,7 +444,7 @@ class SpatialVoiceManager {
       panner.coneOuterAngle = 360;
 
       const gainNode = ctx.createGain();
-      gainNode.gain.value = 1;
+      gainNode.gain.value = this.voiceVolume;
 
       sourceNode.connect(panner);
       panner.connect(gainNode);

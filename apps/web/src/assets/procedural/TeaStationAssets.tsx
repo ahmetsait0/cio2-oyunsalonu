@@ -3,8 +3,51 @@
 import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { GRAPHICS_PRESETS, useSettingsStore } from '@/stores/use-settings-store';
 import { getMarbleTexture, getWainscotingTexture } from '../textures';
 import type { AssetRenderProps } from '../registry';
+
+let sharedGlassGeo: THREE.LatheGeometry | null = null;
+let sharedLiquidGeo: THREE.LatheGeometry | null = null;
+
+function getSharedTeaGlassGeometries(): {
+  glassGeo: THREE.LatheGeometry;
+  liquidGeo: THREE.LatheGeometry;
+} {
+  if (!sharedGlassGeo) {
+    const outerProfile = [
+      new THREE.Vector2(0.0, 0.012),
+      new THREE.Vector2(0.022, 0.012),
+      new THREE.Vector2(0.029, 0.035),
+      new THREE.Vector2(0.022, 0.062), // İnce bel
+      new THREE.Vector2(0.029, 0.096), // Üst ağız
+    ];
+    sharedGlassGeo = new THREE.LatheGeometry(outerProfile, 18);
+  }
+  if (!sharedLiquidGeo) {
+    const innerLiquid = [
+      new THREE.Vector2(0.0, 0.0),
+      new THREE.Vector2(0.019, 0.0),
+      new THREE.Vector2(0.025, 0.02),
+      new THREE.Vector2(0.019, 0.046),
+      new THREE.Vector2(0.024, 0.066),
+      new THREE.Vector2(0.0, 0.066),
+    ];
+    sharedLiquidGeo = new THREE.LatheGeometry(innerLiquid, 16);
+  }
+  return { glassGeo: sharedGlassGeo, liquidGeo: sharedLiquidGeo };
+}
+
+export function disposeTeaStationGeometries(): void {
+  if (sharedGlassGeo) {
+    sharedGlassGeo.dispose();
+    sharedGlassGeo = null;
+  }
+  if (sharedLiquidGeo) {
+    sharedLiquidGeo.dispose();
+    sharedLiquidGeo = null;
+  }
+}
 
 /**
  * Çay Ocağı Tezgâhı: Ahşap lambri ön yüz, mermer tezgâh, bakır semaver/kazan ve alt raf.
@@ -118,7 +161,8 @@ export function TeapotProcedural({
     }
 
     if (!steamRef.current) return;
-    const clampedSteam = Math.max(0, Math.min(1, steamIntensity));
+    const steamAllowed = GRAPHICS_PRESETS[useSettingsStore.getState().graphicsQuality].steamEnabled;
+    const clampedSteam = steamAllowed ? Math.max(0, Math.min(1, steamIntensity)) : 0;
     steamRef.current.visible = clampedSteam > 0.04;
     if (clampedSteam <= 0.04) return;
 
@@ -202,27 +246,7 @@ export interface TeaGlassProceduralProps extends AssetRenderProps {
  */
 export function TeaGlassProcedural({ variant, fillLevel, isHot }: TeaGlassProceduralProps) {
   const steamRef = useRef<THREE.Group>(null);
-  const { glassGeo, liquidGeo } = useMemo(() => {
-    const outerProfile = [
-      new THREE.Vector2(0.0, 0.012),
-      new THREE.Vector2(0.022, 0.012),
-      new THREE.Vector2(0.029, 0.035),
-      new THREE.Vector2(0.022, 0.062), // İnce bel
-      new THREE.Vector2(0.029, 0.096), // Üst ağız
-    ];
-    const innerLiquid = [
-      new THREE.Vector2(0.0, 0.0),
-      new THREE.Vector2(0.019, 0.0),
-      new THREE.Vector2(0.025, 0.02),
-      new THREE.Vector2(0.019, 0.046),
-      new THREE.Vector2(0.024, 0.066),
-      new THREE.Vector2(0.0, 0.066),
-    ];
-    return {
-      glassGeo: new THREE.LatheGeometry(outerProfile, 18),
-      liquidGeo: new THREE.LatheGeometry(innerLiquid, 16),
-    };
-  }, []);
+  const { glassGeo, liquidGeo } = useMemo(() => getSharedTeaGlassGeometries(), []);
 
   const effectiveFill =
     typeof fillLevel === 'number'
@@ -234,8 +258,10 @@ export function TeaGlassProcedural({ variant, fillLevel, isHot }: TeaGlassProced
 
   useFrame(({ clock }) => {
     if (!steamRef.current) return;
-    steamRef.current.visible = showSteam;
-    if (!showSteam) return;
+    const steamAllowed = GRAPHICS_PRESETS[useSettingsStore.getState().graphicsQuality].steamEnabled;
+    const visible = steamAllowed && showSteam;
+    steamRef.current.visible = visible;
+    if (!visible) return;
     const t = clock.getElapsedTime();
     steamRef.current.children.forEach((child, idx) => {
       const p = (t * 0.7 + idx * 0.5) % 1;

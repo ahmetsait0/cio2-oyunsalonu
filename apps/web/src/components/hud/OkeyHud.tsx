@@ -3,7 +3,6 @@
 import { useMemo } from 'react';
 import {
   analyzeRackGroups,
-  type PlayerSeatIndex,
   type TileColor,
   type TileSpec,
 } from '@kafe101/okey-engine';
@@ -56,6 +55,7 @@ export function OkeyHud() {
   const isPaused = useCafeStore((s) => s.isPaused);
   const hasEnteredCafe = useCafeStore((s) => s.hasEnteredCafe);
   const startStandTransition = useCafeStore((s) => s.startStandTransition);
+  const toggleScorepad = useCafeStore((s) => s.toggleScorepad);
 
   const gameState = useOkeyStore((s) => s.gameState);
   const humanSeat = useOkeyStore((s) => s.humanSeat);
@@ -138,21 +138,27 @@ export function OkeyHud() {
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 select-none">
-      {/* === ÜST KOMPAKT BİLGİ BARI === */}
+      {/* === ÜST MİNİMAL BİLGİ ŞERİDİ (Sıradaki Oyuncu, Kalan Taş, Okey & [TAB] Adisyon) === */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {/* Sol: Tur, Deste, Gösterge & Okey */}
-        <div className="pointer-events-auto flex flex-wrap items-center gap-3 rounded-2xl border border-amber-300/25 bg-[#180f09]/85 px-3.5 py-2 text-xs text-amber-50 shadow-lg backdrop-blur-md">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-3 rounded-2xl border border-amber-300/25 bg-[#180f09]/82 px-3.5 py-2 text-xs text-amber-50 shadow-lg backdrop-blur-md">
           <span className="font-bold text-amber-300">
             El {gameState.roundIndex}/{gameState.config.totalRounds}
           </span>
-          <span className="text-amber-200/60">|</span>
-          <span>Deste: {gameState.deckRemainingCount}</span>
+          <span className="text-amber-200/45">·</span>
+          <span>
+            Sıra:{' '}
+            <strong className={isHumanTurn ? 'text-emerald-300' : 'text-amber-100'}>
+              {activeSeat !== null ? gameState.players[activeSeat].displayName : 'Masa'}
+            </strong>
+          </span>
+          <span className="text-amber-200/45">·</span>
+          <span>Kalan Taş: {gameState.deckRemainingCount}</span>
 
           {gameState.indicatorTile &&
             gameState.indicatorTile.color &&
             gameState.indicatorTile.number && (
               <>
-                <span className="text-amber-200/60">|</span>
+                <span className="text-amber-200/45">·</span>
                 <TilePill
                   label="Gösterge:"
                   spec={{
@@ -166,37 +172,17 @@ export function OkeyHud() {
           {gameState.okeySpec && <TilePill label="Okey:" spec={gameState.okeySpec} />}
         </div>
 
-        {/* Orta/Sağ: 4 Oyuncu Durumu */}
-        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-2xl border border-amber-300/20 bg-[#180f09]/85 px-2.5 py-1.5 text-[11px] shadow-lg backdrop-blur-md">
-          {([0, 1, 2, 3] as PlayerSeatIndex[]).map((s) => {
-            const p = gameState.players[s];
-            const isActive = gameState.phase === 'PLAYING' && activeSeat === s;
-            const isMe = s === humanSeat;
-            return (
-              <div
-                key={s}
-                className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1 ${
-                  isActive
-                    ? 'border-amber-300/75 bg-amber-500/25 text-amber-50'
-                    : 'border-amber-200/10 bg-black/25 text-amber-200/80'
-                }`}
-              >
-                <span className={`font-semibold ${isMe ? 'text-emerald-300' : ''}`}>
-                  {p.displayName}
-                </span>
-                <span className="text-amber-200/65">({p.handCount})</span>
-                {p.openedType && (
-                  <span className="rounded bg-emerald-500/25 px-1 text-[10px] text-emerald-300">
-                    {p.openedType === 'pairs' ? 'Çift' : 'Açtı'}
-                  </span>
-                )}
-                <span className="font-mono text-[10px] text-amber-300/90">
-                  {p.totalScore}p
-                </span>
-              </div>
-            );
-          })}
-        </div>
+        {/* Sağ Üst Minimal Adisyon Tetikleyici */}
+        <button
+          type="button"
+          onClick={() => toggleScorepad()}
+          className="pointer-events-auto flex cursor-pointer items-center gap-2 rounded-2xl border border-amber-300/30 bg-[#180f09]/82 px-3.5 py-2 text-xs font-semibold text-amber-100 shadow-lg backdrop-blur-md transition hover:border-amber-300/60"
+        >
+          <span>📋 Adisyon / Puanlar</span>
+          <kbd className="rounded bg-amber-300/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-200">
+            TAB
+          </kbd>
+        </button>
       </div>
 
       {/* Orta Üst: Son Hamle & Sıra Durumu */}
@@ -291,7 +277,7 @@ export function OkeyHud() {
                 onClick={() => startStandTransition()}
                 className="cursor-pointer rounded-xl border border-amber-300/25 bg-white/5 px-4 py-2 text-xs font-semibold text-amber-100 hover:bg-white/10"
               >
-                [TAB] Masadan Kalk
+                [F] Masadan Kalk
               </button>
               {gameState.phase === 'ROUND_END' ? (
                 <button
@@ -451,7 +437,7 @@ export function OkeyHud() {
             onClick={() => startStandTransition()}
             className="cursor-pointer rounded-lg border border-amber-300/45 bg-amber-500/25 px-3 py-1.5 font-semibold text-amber-50 transition hover:bg-amber-500/40"
           >
-            [TAB / E] Kalk
+            [F] Kalk
           </button>
 
           <button

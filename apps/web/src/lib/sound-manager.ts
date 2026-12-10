@@ -36,6 +36,7 @@ interface LoopingSourceHandle {
 class CafeSoundManager {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private ambientGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private pinkNoiseBuffer: AudioBuffer | null = null;
 
@@ -49,7 +50,8 @@ class CafeSoundManager {
   private crackleTimer: ReturnType<typeof setInterval> | null = null;
 
   private muted = false;
-  private masterVolume = 0.78;
+  private masterVolume = 0.8;
+  private ambientVolume = 0.7;
   private ambienceActive = false;
   private footstepToggle = false;
   private currentBoilTargetGain = 0;
@@ -95,6 +97,13 @@ class CafeSoundManager {
     }
   }
 
+  public setAmbientVolume(volume: number): void {
+    this.ambientVolume = Math.max(0, Math.min(1, volume));
+    if (this.ambientGain && this.ctx) {
+      this.ambientGain.gain.setTargetAtTime(this.ambientVolume, this.ctx.currentTime, 0.05);
+    }
+  }
+
   public unlock(): AudioContext | null {
     if (typeof window === 'undefined') return null;
 
@@ -108,6 +117,10 @@ class CafeSoundManager {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.muted ? 0 : this.masterVolume;
       this.masterGain.connect(this.ctx.destination);
+
+      this.ambientGain = this.ctx.createGain();
+      this.ambientGain.gain.value = this.ambientVolume;
+      this.ambientGain.connect(this.masterGain);
 
       this.noiseBuffer = this.createWhiteNoiseBuffer(this.ctx, 2.0);
       this.pinkNoiseBuffer = this.createPinkNoiseBuffer(this.ctx, 3.0);
@@ -428,7 +441,7 @@ class CafeSoundManager {
     src.connect(filter);
     filter.connect(gain);
     gain.connect(panner);
-    panner.connect(this.masterGain!);
+    panner.connect(this.ambientGain ?? this.masterGain!);
     src.start();
 
     return {
@@ -475,7 +488,7 @@ class CafeSoundManager {
     src.connect(filter);
     filter.connect(env);
     env.connect(panner);
-    panner.connect(this.masterGain!);
+    panner.connect(this.ambientGain ?? this.masterGain!);
 
     src.start(now, Math.random() * 1.4, 0.07);
   }
@@ -512,7 +525,7 @@ class CafeSoundManager {
     src.connect(band);
     band.connect(gain);
     gain.connect(panner);
-    panner.connect(this.masterGain!);
+    panner.connect(this.ambientGain ?? this.masterGain!);
 
     src.start();
     lfo.start();
@@ -552,7 +565,7 @@ class CafeSoundManager {
 
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(this.masterGain!);
+    gain.connect(this.ambientGain ?? this.masterGain!);
     src.start();
 
     return {

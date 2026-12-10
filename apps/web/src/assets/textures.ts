@@ -520,3 +520,13 @@ export function getNewspaperTexture(): THREE.CanvasTexture {
     }
   });
 }
+
+/**
+ * Önbelleğe alınmış tüm prosedürel CanvasTexture GPU kaynaklarını serbest bırakır.
+ */
+export function disposeCachedTextures(): void {
+  for (const tex of textureCache.values()) {
+    tex.dispose();
+  }
+  textureCache.clear();
+}

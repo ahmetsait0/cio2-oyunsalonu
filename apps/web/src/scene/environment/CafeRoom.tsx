@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { CuboidCollider, RigidBody } from '@react-three/rapier';
 import { CAFE_ROOM, ENTRANCE_DOOR } from '@kafe101/shared';
 import {
@@ -116,7 +116,7 @@ function MullionedWindow({
  * Ahşap tahta zemin, lambri duvarlar, sıcak sıva, tavan kirişleri,
  * pencereler, ışık huzmeleri, kapı dış eşiği ve tam Rapier çarpışma sınırları.
  */
-export function CafeRoom() {
+export const CafeRoom = memo(function CafeRoom() {
   const floorTex = useMemo(() => getWoodFloorTexture(), []);
   const lambriTex = useMemo(() => getWainscotingTexture(), []);
   const plasterTex = useMemo(() => getPlasterTexture(), []);
@@ -322,4 +322,4 @@ export function CafeRoom() {
       </mesh>
     </group>
   );
-}
+});

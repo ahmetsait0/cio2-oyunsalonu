@@ -15,6 +15,7 @@ interface CafeStoreState {
   posture: PlayerPosture;
   activeSeatIndex: PlayerSeatIndex | null;
   doorOpen: boolean;
+  scorepadOpen: boolean;
   hoveredPrompt: InteractionPrompt | null;
   toast: ToastNotice | null;
 
@@ -23,6 +24,8 @@ interface CafeStoreState {
   pauseFromPointerUnlock: () => void;
   togglePauseFromEscape: () => void;
   setPointerLocked: (locked: boolean) => void;
+  setScorepadOpen: (open: boolean) => void;
+  toggleScorepad: () => void;
   startSitTransition: (seatIndex: PlayerSeatIndex) => void;
   finishSitTransition: () => void;
   startStandTransition: () => void;
@@ -43,21 +46,31 @@ export const useCafeStore = create<CafeStoreState>((set, get) => ({
   posture: 'STANDING',
   activeSeatIndex: null,
   doorOpen: false,
+  scorepadOpen: false,
   hoveredPrompt: null,
   toast: null,
 
-  enterCafe: () => set({ hasEnteredCafe: true, isPaused: false }),
+  enterCafe: () => set({ hasEnteredCafe: true, isPaused: false, scorepadOpen: false }),
 
-  setPaused: (paused) => set({ isPaused: paused }),
+  setPaused: (paused) =>
+    set((s) => ({
+      isPaused: paused,
+      scorepadOpen: paused ? false : s.scorepadOpen,
+    })),
 
   pauseFromPointerUnlock: () => {
     lastUnlockPauseAtMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    set({ isPaused: true });
+    set({ isPaused: true, scorepadOpen: false });
   },
 
   togglePauseFromEscape: () => {
-    const { hasEnteredCafe, isPaused } = get();
+    const { hasEnteredCafe, isPaused, scorepadOpen } = get();
     if (!hasEnteredCafe) return;
+
+    if (scorepadOpen) {
+      set({ scorepadOpen: false });
+      return;
+    }
 
     if (!isPaused) {
       set({ isPaused: true });
@@ -74,6 +87,10 @@ export const useCafeStore = create<CafeStoreState>((set, get) => ({
   },
 
   setPointerLocked: (locked) => set({ isPointerLocked: locked }),
+
+  setScorepadOpen: (scorepadOpen) => set({ scorepadOpen }),
+
+  toggleScorepad: () => set((s) => ({ scorepadOpen: !s.scorepadOpen })),
 
   startSitTransition: (seatIndex) => {
     const current = get().posture;

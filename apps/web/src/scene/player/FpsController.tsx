@@ -10,6 +10,7 @@ import { soundManager } from '@/lib/sound-manager';
 import { useCafeStore } from '@/stores/use-cafe-store';
 import { useMultiplayerStore } from '@/stores/use-multiplayer-store';
 import { useOkeyStore } from '@/stores/use-okey-store';
+import { useSettingsStore } from '@/stores/use-settings-store';
 import { useSocialStore } from '@/stores/use-social-store';
 import { transientMotion } from '@/stores/use-transient-store';
 
@@ -31,6 +32,7 @@ export function FpsController() {
   const bodyRef = useRef<RapierRigidBody>(null);
   const posture = useCafeStore((s) => s.posture);
   const isPaused = useCafeStore((s) => s.isPaused);
+  const mouseSensitivity = useSettingsStore((s) => s.mouseSensitivity);
 
   // Tuş durumları
   const keysRef = useRef<Record<string, boolean>>({});
@@ -125,8 +127,8 @@ export function FpsController() {
         }
       }
 
-      // Masadan kalkma ([TAB], [E] veya [F] tuşu)
-      if ((e.code === 'Tab' || e.code === 'KeyE' || e.code === 'KeyF') && !e.repeat) {
+      // Masadan kalkma ([F] tuşu — TAB artık Adisyon/Skor Kağıdını açar)
+      if (e.code === 'KeyF' && !e.repeat) {
         if (st.posture === 'SEATED' && !st.isPaused) {
           st.startStandTransition();
         }
@@ -184,7 +186,7 @@ export function FpsController() {
         dragState.lastX = e.clientX;
         dragState.lastY = e.clientY;
 
-        const sensitivity = 0.0032;
+        const sensitivity = 0.0032 * useSettingsStore.getState().mouseSensitivity;
         const maxYaw = THREE.MathUtils.degToRad(110);
         const minPitch = THREE.MathUtils.degToRad(-32);
         const maxPitch = THREE.MathUtils.degToRad(52);
@@ -221,10 +223,11 @@ export function FpsController() {
         dragState.lastX = e.clientX;
         dragState.lastY = e.clientY;
 
+        const sens = 0.004 * useSettingsStore.getState().mouseSensitivity;
         tempEuler.current.setFromQuaternion(camera.quaternion, 'YXZ');
-        tempEuler.current.y -= dx * 0.004;
+        tempEuler.current.y -= dx * sens;
         tempEuler.current.x = THREE.MathUtils.clamp(
-          tempEuler.current.x - dy * 0.004,
+          tempEuler.current.x - dy * sens,
           -Math.PI * 0.44,
           Math.PI * 0.44
         );
@@ -596,6 +599,7 @@ export function FpsController() {
       <PointerLockControls
         makeDefault={false}
         selector="#pointer-lock-manual-only"
+        pointerSpeed={mouseSensitivity}
         enabled={posture === 'STANDING' && !isPaused}
       />
     </>

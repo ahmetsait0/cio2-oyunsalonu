@@ -193,7 +193,7 @@ export function SocialHud() {
 
       {/* Otururken Önündeki Bardak Altlığında Çay Varsa Tek Tık / [T] Yudumlama */}
       {seatedCoasterGlass && (
-        <div className="pointer-events-auto fixed top-3 right-3 z-20 select-none">
+        <div className="pointer-events-auto fixed top-14 right-3 z-20 select-none">
           <button
             type="button"
             onClick={() => sipTea(playMode, seatedCoasterGlass.id)}

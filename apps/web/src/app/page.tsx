@@ -3,6 +3,7 @@
 import dynamic from 'next/dynamic';
 import { CrosshairAndPrompt } from '@/components/hud/CrosshairAndPrompt';
 import { OkeyHud } from '@/components/hud/OkeyHud';
+import { ScorepadModal } from '@/components/hud/ScorepadModal';
 import { SocialHud } from '@/components/hud/SocialHud';
 import { VoiceAndRoomHud } from '@/components/hud/VoiceAndRoomHud';
 import { CafeOverlay } from '@/components/lobby/CafeOverlay';
@@ -26,6 +27,7 @@ export default function HomePage() {
       <CafeCanvas />
       <CrosshairAndPrompt />
       <OkeyHud />
+      <ScorepadModal />
       <SocialHud />
       <VoiceAndRoomHud />
       <CafeOverlay />

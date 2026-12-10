@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { CuboidCollider, CylinderCollider, RigidBody, type RapierRigidBody } from '@react-three/rapier';
 import * as THREE from 'three';
@@ -219,15 +219,12 @@ function InteractiveEntranceDoor() {
   );
 }
 
-/**
- * Kahvehanedeki tüm mobilya, aydınlatma ve aksesuarları AssetRegistry üzerinden yerleştirir.
- */
-export function CafeFurnishings() {
+const StaticCafeDecor = memo(function StaticCafeDecor() {
   const ceilingY = CAFE_ROOM.height;
   const counterPos = CAFE_PROPS.teaCounter;
 
   return (
-    <group name="cafe_furnishings">
+    <>
       {/* === 1. ORTADAKİ 4 KİŞİLİK 101 OKEY MASASI === */}
       <RigidBody
         type="fixed"
@@ -237,11 +234,6 @@ export function CafeFurnishings() {
         <AssetCollider assetId="furniture.okey_table" />
         <ModelSlot assetId="furniture.okey_table" />
       </RigidBody>
-
-      {/* === 2. OKEY MASASININ 4 ETKİLEŞİMLİ SANDALYESİ === */}
-      {OKEY_SEATS.map((seat) => (
-        <InteractiveOkeyChair key={seat.id} seat={seat} />
-      ))}
 
       {/* === 3. KUZİNE / ODUN SOBASI === */}
       <RigidBody
@@ -254,7 +246,7 @@ export function CafeFurnishings() {
         <ModelSlot assetId="prop.wood_stove" interactableId="prop_stove_main" />
       </RigidBody>
 
-      {/* === 4. ÇAY OCAĞI TEZGÂHI + FAZ 5 ETKİLEŞİMLİ ÇAYDANLIK, BARDAKLAR & TEPSİ === */}
+      {/* === 4. ÇAY OCAĞI TEZGÂHI === */}
       <RigidBody
         type="fixed"
         colliders={false}
@@ -263,8 +255,6 @@ export function CafeFurnishings() {
         <AssetCollider assetId="furniture.tea_counter" />
         <ModelSlot assetId="furniture.tea_counter" />
       </RigidBody>
-
-      <InteractiveTeaProps />
 
       {/* === 5. EK YAN MASALAR (TAVLA & GAZETE) + SANDALYELER === */}
       <RigidBody
@@ -329,9 +319,6 @@ export function CafeFurnishings() {
         <ModelSlot assetId="furniture.chair" variant="side" />
       </RigidBody>
 
-      {/* === 6. ETKİLEŞİMLİ GİRİŞ KAPISI === */}
-      <InteractiveEntranceDoor />
-
       {/* === 7. DUVAR SAATİ, RAFLAR VE DEKORATİF TABLOLAR === */}
       <ModelSlot
         assetId="prop.wall_clock"
@@ -381,6 +368,28 @@ export function CafeFurnishings() {
       <ModelSlot assetId="prop.ceiling_lamp" position={[-3.3, ceilingY, 1.3]} />
       <ModelSlot assetId="prop.ceiling_lamp" position={[3.6, ceilingY, -2.8]} />
       <ModelSlot assetId="prop.ceiling_lamp" position={[3.6, ceilingY, 2.7]} />
+    </>
+  );
+});
+
+/**
+ * Kahvehanedeki tüm mobilya, aydınlatma ve aksesuarları AssetRegistry üzerinden yerleştirir.
+ */
+export const CafeFurnishings = memo(function CafeFurnishings() {
+  return (
+    <group name="cafe_furnishings">
+      <StaticCafeDecor />
+
+      {/* === 2. OKEY MASASININ 4 ETKİLEŞİMLİ SANDALYESİ === */}
+      {OKEY_SEATS.map((seat) => (
+        <InteractiveOkeyChair key={seat.id} seat={seat} />
+      ))}
+
+      {/* === 4B. FAZ 5 ETKİLEŞİMLİ ÇAYDANLIK, BARDAKLAR & TEPSİ === */}
+      <InteractiveTeaProps />
+
+      {/* === 6. ETKİLEŞİMLİ GİRİŞ KAPISI === */}
+      <InteractiveEntranceDoor />
     </group>
   );
-}
+});
