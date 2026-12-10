@@ -1,0 +1,280 @@
+'use client';
+
+import { useMemo, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
+import * as THREE from 'three';
+import { getMarbleTexture, getWainscotingTexture } from '../textures';
+import type { AssetRenderProps } from '../registry';
+
+/**
+ * Çay Ocağı Tezgâhı: Ahşap lambri ön yüz, mermer tezgâh, bakır semaver/kazan ve alt raf.
+ * Yerel koordinatta ön yüz +X yönüne (salona) bakar.
+ */
+export function TeaCounterProcedural(_props: AssetRenderProps) {
+  const marbleTex = useMemo(() => getMarbleTexture(), []);
+  const woodTex = useMemo(() => getWainscotingTexture(), []);
+
+  return (
+    <group name="tea_counter_procedural">
+      {/* Ana Ahşap Tezgâh Gövdesi */}
+      <mesh position={[0, 0.44, 0]} castShadow receiveShadow>
+        <boxGeometry args={[0.88, 0.88, 3.1]} />
+        <meshStandardMaterial map={woodTex} roughness={0.62} />
+      </mesh>
+
+      {/* Mermer Tezgâh Üst Tablası */}
+      <mesh position={[0.03, 0.905, 0]} castShadow receiveShadow>
+        <boxGeometry args={[0.98, 0.055, 3.2]} />
+        <meshStandardMaterial map={marbleTex} roughness={0.32} metalness={0.05} />
+      </mesh>
+
+      {/* Arka Mermer Süpürgelik */}
+      <mesh position={[-0.43, 0.99, 0]}>
+        <boxGeometry args={[0.04, 0.14, 3.18]} />
+        <meshStandardMaterial map={marbleTex} roughness={0.35} />
+      </mesh>
+
+      {/* Bakır Çay Kazanı / Semaver (Tezgâhın Kuzey Ucunda) */}
+      <group position={[-0.08, 0.935, -1.05]}>
+        {/* Kazan Alt Kaide */}
+        <mesh position={[0, 0.05, 0]} castShadow>
+          <boxGeometry args={[0.52, 0.1, 0.52]} />
+          <meshStandardMaterial color="#3c2618" roughness={0.5} metalness={0.4} />
+        </mesh>
+        {/* Bakır Ana Gövde */}
+        <mesh position={[0, 0.34, 0]} castShadow>
+          <boxGeometry args={[0.46, 0.48, 0.46]} />
+          <meshStandardMaterial color="#b46636" roughness={0.28} metalness={0.82} />
+        </mesh>
+        {/* Pirinç Üst Kenarlık */}
+        <mesh position={[0, 0.59, 0]} castShadow>
+          <boxGeometry args={[0.49, 0.035, 0.49]} />
+          <meshStandardMaterial color="#d2a046" roughness={0.26} metalness={0.86} />
+        </mesh>
+        {/* Musluk */}
+        <mesh position={[0.26, 0.25, 0.08]} rotation={[0, 0, Math.PI / 2]}>
+          <cylinderGeometry args={[0.015, 0.015, 0.09, 10]} />
+          <meshStandardMaterial color="#d6a74b" roughness={0.25} metalness={0.88} />
+        </mesh>
+        {/* Isı Gösterge Işığı */}
+        <mesh position={[0.235, 0.14, -0.1]}>
+          <sphereGeometry args={[0.016, 10, 10]} />
+          <meshStandardMaterial color="#ff4726" emissive="#ff3300" emissiveIntensity={2.2} />
+        </mesh>
+        {/* Kazanın Üstündeki İkinci Küçük Demlik */}
+        <mesh position={[0, 0.67, 0]} castShadow>
+          <cylinderGeometry args={[0.09, 0.11, 0.14, 16]} />
+          <meshStandardMaterial color="#d59454" roughness={0.25} metalness={0.85} />
+        </mesh>
+      </group>
+
+      {/* İstiflenmiş Çay Tabakları */}
+      <group position={[0.14, 0.94, 0.72]}>
+        {[0, 1, 2, 3, 4].map((idx) => (
+          <mesh key={idx} position={[0, idx * 0.014, 0]} castShadow>
+            <cylinderGeometry args={[0.062, 0.045, 0.012, 16]} />
+            <meshStandardMaterial color="#ede7dc" roughness={0.22} />
+          </mesh>
+        ))}
+      </group>
+
+      {/* Şekerlik Kavanozu */}
+      <group position={[-0.12, 0.935, 0.98]}>
+        <mesh position={[0, 0.08, 0]} castShadow>
+          <cylinderGeometry args={[0.06, 0.06, 0.15, 14]} />
+          <meshStandardMaterial color="#f5efe6" roughness={0.25} transparent opacity={0.82} />
+        </mesh>
+        <mesh position={[0, 0.165, 0]}>
+          <cylinderGeometry args={[0.064, 0.064, 0.025, 14]} />
+          <meshStandardMaterial color="#8c3222" roughness={0.4} metalness={0.2} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
+/**
+ * Klasik iki katlı Türk çaydanlığı (alt suluk + üst demlik + hafif buhar).
+ */
+export function TeapotProcedural(_props: AssetRenderProps) {
+  const steamRef = useRef<THREE.Group>(null);
+
+  useFrame(({ clock }) => {
+    if (!steamRef.current) return;
+    const t = clock.getElapsedTime();
+    steamRef.current.children.forEach((child, idx) => {
+      const p = (t * 0.65 + idx * 0.33) % 1;
+      child.position.y = p * 0.24;
+      child.position.x = Math.sin(t * 2.2 + idx * 2) * 0.015;
+      child.scale.setScalar(0.5 + p * 0.9);
+      const mat = (child as THREE.Mesh).material as THREE.MeshBasicMaterial;
+      mat.opacity = Math.sin(p * Math.PI) * 0.22;
+    });
+  });
+
+  return (
+    <group name="teapot_procedural">
+      {/* Alt Suluk */}
+      <mesh position={[0, 0.075, 0]} castShadow>
+        <cylinderGeometry args={[0.082, 0.105, 0.15, 18]} />
+        <meshStandardMaterial color="#c9cfd4" roughness={0.22} metalness={0.88} />
+      </mesh>
+      {/* Alt Kulp */}
+      <mesh position={[-0.11, 0.09, 0]} rotation={[0, 0, 0.25]}>
+        <torusGeometry args={[0.045, 0.01, 8, 14, Math.PI]} />
+        <meshStandardMaterial color="#1d1b1b" roughness={0.6} />
+      </mesh>
+      {/* Alt İbrik Emziği */}
+      <mesh position={[0.105, 0.105, 0]} rotation={[0, 0, -0.65]}>
+        <cylinderGeometry args={[0.01, 0.022, 0.09, 10]} />
+        <meshStandardMaterial color="#c9cfd4" roughness={0.22} metalness={0.88} />
+      </mesh>
+
+      {/* Üst Demlik */}
+      <mesh position={[0, 0.205, 0]} castShadow>
+        <cylinderGeometry args={[0.062, 0.082, 0.125, 18]} />
+        <meshStandardMaterial color="#d4d9de" roughness={0.2} metalness={0.9} />
+      </mesh>
+      {/* Demlik Kapağı ve Siyah Tutacağı */}
+      <mesh position={[0, 0.275, 0]} castShadow>
+        <sphereGeometry args={[0.06, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5]} />
+        <meshStandardMaterial color="#d4d9de" roughness={0.2} metalness={0.9} />
+      </mesh>
+      <mesh position={[0, 0.34, 0]}>
+        <sphereGeometry args={[0.016, 10, 10]} />
+        <meshStandardMaterial color="#1b1919" roughness={0.5} />
+      </mesh>
+      {/* Üst Kulp */}
+      <mesh position={[-0.088, 0.21, 0]} rotation={[0, 0, 0.25]}>
+        <torusGeometry args={[0.036, 0.009, 8, 14, Math.PI]} />
+        <meshStandardMaterial color="#1d1b1b" roughness={0.6} />
+      </mesh>
+      {/* Üst Emzik */}
+      <mesh position={[0.085, 0.22, 0]} rotation={[0, 0, -0.6]}>
+        <cylinderGeometry args={[0.008, 0.018, 0.075, 10]} />
+        <meshStandardMaterial color="#d4d9de" roughness={0.2} metalness={0.9} />
+      </mesh>
+
+      {/* Buhar */}
+      <group ref={steamRef} position={[0.115, 0.255, 0]}>
+        {[0, 1, 2].map((idx) => (
+          <mesh key={idx} userData={{ ignoreRaycast: true }}>
+            <sphereGeometry args={[0.018, 8, 8]} />
+            <meshBasicMaterial color="#ffffff" transparent opacity={0.18} depthWrite={false} />
+          </mesh>
+        ))}
+      </group>
+    </group>
+  );
+}
+
+/**
+ * İnce belli Türk çay bardağı (LatheGeometry profili) + çay tabağı + küçük kaşık.
+ */
+export function TeaGlassProcedural({ variant }: AssetRenderProps) {
+  const { glassGeo, liquidGeo } = useMemo(() => {
+    const outerProfile = [
+      new THREE.Vector2(0.0, 0.012),
+      new THREE.Vector2(0.022, 0.012),
+      new THREE.Vector2(0.029, 0.035),
+      new THREE.Vector2(0.022, 0.062), // İnce bel
+      new THREE.Vector2(0.029, 0.096), // Üst ağız
+    ];
+    const innerLiquid = [
+      new THREE.Vector2(0.0, 0.016),
+      new THREE.Vector2(0.019, 0.016),
+      new THREE.Vector2(0.025, 0.036),
+      new THREE.Vector2(0.019, 0.062),
+      new THREE.Vector2(0.024, 0.082),
+      new THREE.Vector2(0.0, 0.082),
+    ];
+    return {
+      glassGeo: new THREE.LatheGeometry(outerProfile, 18),
+      liquidGeo: new THREE.LatheGeometry(innerLiquid, 16),
+    };
+  }, []);
+
+  const isFilled = variant !== 'empty';
+
+  return (
+    <group name="tea_glass_procedural">
+      {/* Kırmızı Kenarlı Beyaz Çay Tabağı */}
+      <mesh position={[0, 0.006, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.056, 0.036, 0.012, 18]} />
+        <meshStandardMaterial color="#f2ece2" roughness={0.22} />
+      </mesh>
+      <mesh position={[0, 0.0125, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[0.044, 0.054, 18]} />
+        <meshStandardMaterial color="#a6281c" roughness={0.35} />
+      </mesh>
+
+      {/* Çay Sıvısı (Tavşan Kanı) */}
+      {isFilled && (
+        <mesh geometry={liquidGeo}>
+          <meshStandardMaterial
+            color="#8a1a0d"
+            emissive="#3b0803"
+            emissiveIntensity={0.28}
+            roughness={0.14}
+            transparent
+            opacity={0.92}
+          />
+        </mesh>
+      )}
+
+      {/* İnce Belli Cam */}
+      <mesh geometry={glassGeo} castShadow>
+        <meshPhysicalMaterial
+          color="#fff9f0"
+          roughness={0.08}
+          metalness={0.0}
+          transmission={0.62}
+          transparent
+          opacity={0.55}
+        />
+      </mesh>
+
+      {/* Küçük Çay Kaşığı */}
+      <mesh position={[0.04, 0.015, 0.015]} rotation={[0, 0.4, 0.08]}>
+        <boxGeometry args={[0.065, 0.003, 0.01]} />
+        <meshStandardMaterial color="#cfd4d8" roughness={0.2} metalness={0.9} />
+      </mesh>
+    </group>
+  );
+}
+
+/**
+ * Askılı geleneksel metal kahveci çay tepsisi.
+ */
+export function TeaTrayProcedural(_props: AssetRenderProps) {
+  return (
+    <group name="tea_tray_procedural">
+      {/* Tepsi Tabanı */}
+      <mesh position={[0, 0.008, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.175, 0.165, 0.014, 24]} />
+        <meshStandardMaterial color="#c9cfd4" roughness={0.25} metalness={0.86} />
+      </mesh>
+      {/* Yükseltilmiş Kenarlık */}
+      <mesh position={[0, 0.02, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[0.172, 0.008, 8, 24]} />
+        <meshStandardMaterial color="#b48a3e" roughness={0.3} metalness={0.84} />
+      </mesh>
+      {/* 3 Askı Çubuğu */}
+      {[0, (Math.PI * 2) / 3, (Math.PI * 4) / 3].map((angle, idx) => (
+        <mesh
+          key={idx}
+          position={[Math.cos(angle) * 0.09, 0.165, Math.sin(angle) * 0.09]}
+          rotation={[Math.sin(angle) * 0.44, 0, -Math.cos(angle) * 0.44]}
+        >
+          <cylinderGeometry args={[0.004, 0.004, 0.34, 6]} />
+          <meshStandardMaterial color="#b89044" roughness={0.28} metalness={0.86} />
+        </mesh>
+      ))}
+      {/* Üst Tutma Halkası */}
+      <mesh position={[0, 0.33, 0]}>
+        <torusGeometry args={[0.032, 0.007, 8, 16]} />
+        <meshStandardMaterial color="#b89044" roughness={0.28} metalness={0.88} />
+      </mesh>
+    </group>
+  );
+}

@@ -1,0 +1,22 @@
+{
+  "name": "kafe-101",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:server": "npm --workspace=@kafe101/server run dev",
+    "dev:web": "npm --workspace=@kafe101/web run dev",
+    "dev": "concurrently -n SERVER,WEB -c yellow,cyan \"npm run dev:server\" \"npm run dev:web\"",
+    "build": "npm --workspace=@kafe101/okey-engine run build && npm --workspace=@kafe101/shared run build && npm --workspace=@kafe101/server run build && npm --workspace=@kafe101/web run build",
+    "build:web": "npm --workspace=@kafe101/web run build",
+    "typecheck": "npm --workspaces --if-present run typecheck",
+    "test": "npm --workspaces --if-present run test"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.2"
+  }
+}

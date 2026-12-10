@@ -1,0 +1,551 @@
+import { create } from 'zustand';
+import type { GameAction, PlayerSeatIndex, SanitizedGameState } from '@kafe101/okey-engine';
+import type {
+  ClientToServerEvents,
+  PlayerPosePacket,
+  RemotePoseEntry,
+  RoomJoinAck,
+  RoomPublicState,
+} from '@kafe101/shared';
+import {
+  clearRoomSession,
+  disconnectActiveSocket,
+  getActiveSocket,
+  getOrCreateSocket,
+  loadRoomSession,
+  saveRoomSession,
+  type StoredRoomSession,
+  type TypedKafeSocket,
+} from '@/lib/socket-client';
+import { resolveServerConfig } from '@/lib/server-connection';
+import { spatialVoiceManager } from '@/lib/spatial-voice';
+import { useCafeStore } from './use-cafe-store';
+import { clearRemotePoses, pushRemotePosesSnapshot } from './use-transient-store';
+import { useVoiceStore } from './use-voice-store';
+
+export type PlayMode = 'menu' | 'solo' | 'multiplayer';
+export type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'error';
+
+export type ClientOkeyActionPayload = Parameters<ClientToServerEvents['okey:action']>[0];
+
+interface MultiplayerStoreState {
+  playMode: PlayMode;
+  connectionStatus: ConnectionStatus;
+  connectionError: string | null;
+  roomCode: string | null;
+  localPlayerId: string | null;
+  localPlayerName: string;
+  room: RoomPublicState | null;
+  turnDeadlineMs: number | null;
+  savedSession: StoredRoomSession | null;
+  isBusy: boolean;
+
+  setLocalPlayerName: (name: string) => void;
+  refreshSavedSession: () => void;
+  startSoloMode: (playerName: string) => void;
+  createRoom: (playerName: string) => Promise<boolean>;
+  joinRoom: (roomCode: string, playerName: string, reconnectToken?: string) => Promise<boolean>;
+  reconnectSavedSession: () => Promise<boolean>;
+  leaveToMenu: () => void;
+
+  requestSit: (seatIndex: PlayerSeatIndex) => Promise<boolean>;
+  requestStand: () => Promise<void>;
+  requestToggleDoor: () => void;
+  requestStartWithBots: () => Promise<void>;
+  emitPose: (pose: PlayerPosePacket) => void;
+  emitRollDice: () => void;
+  emitOkeyAction: (action: ClientOkeyActionPayload | GameAction) => void;
+  emitNextRound: () => void;
+  emitNewMatch: () => void;
+}
+
+// Dairesel bağımlılığı önlemek için okey store'u yalnızca runtime'da dinamik import/lazy alırız
+let boundListenersSocket: TypedKafeSocket | null = null;
+let shouldAutoSnapSeatOnJoin = false;
+
+async function syncOkeySnapshot(state: SanitizedGameState, actionLog?: string): Promise<void> {
+  const { useOkeyStore } = await import('./use-okey-store');
+  useOkeyStore.getState().applyServerSnapshot(state, actionLog);
+}
+
+async function triggerOkeyDiceVisual(rolledByName: string): Promise<void> {
+  const { useOkeyStore } = await import('./use-okey-store');
+  useOkeyStore.getState().triggerServerDiceVisual(rolledByName);
+}
+
+async function resetOkeyClient(): Promise<void> {
+  const { useOkeyStore } = await import('./use-okey-store');
+  useOkeyStore.getState().resetOkeyGame();
+}
+
+function attachSocketListeners(
+  socket: TypedKafeSocket,
+  get: () => MultiplayerStoreState,
+  set: (partial: Partial<MultiplayerStoreState>) => void
+): void {
+  if (boundListenersSocket === socket) return;
+  if (boundListenersSocket) {
+    boundListenersSocket.removeAllListeners();
+  }
+  boundListenersSocket = socket;
+
+  socket.on('connect', () => {
+    set({ connectionStatus: 'connected', connectionError: null });
+  });
+
+  socket.on('disconnect', () => {
+    if (get().playMode === 'multiplayer') {
+      set({ connectionStatus: 'reconnecting' });
+    }
+  });
+
+  socket.io.on('reconnect_attempt', () => {
+    if (get().playMode === 'multiplayer') {
+      set({ connectionStatus: 'reconnecting' });
+    }
+  });
+
+  socket.io.on('reconnect', () => {
+    const saved = loadRoomSession();
+    const { playMode, roomCode } = get();
+    if (playMode === 'multiplayer' && saved && saved.roomCode === roomCode) {
+      socket.emit(
+        'room:join',
+        {
+          roomCode: saved.roomCode,
+          playerName: saved.playerName,
+          reconnectToken: saved.reconnectToken,
+        },
+        (ack: RoomJoinAck) => {
+          if (ack.ok) {
+            shouldAutoSnapSeatOnJoin = true;
+            applyJoinAck(ack, set);
+          }
+        }
+      );
+    }
+  });
+
+  socket.on('room:state', (room) => {
+    const localPlayerId = get().localPlayerId;
+    set({ room, turnDeadlineMs: room.turnDeadlineMs });
+
+    const cafe = useCafeStore.getState();
+    if (cafe.doorOpen !== room.doorOpen) {
+      useCafeStore.setState({ doorOpen: room.doorOpen });
+    }
+
+    if (localPlayerId) {
+      spatialVoiceManager.syncPeers(room.players, localPlayerId);
+
+      const me = room.players.find((p) => p.playerId === localPlayerId);
+      if (me) {
+        if (shouldAutoSnapSeatOnJoin && me.isPhysicallySeated && me.seatIndex !== null) {
+          shouldAutoSnapSeatOnJoin = false;
+          if (cafe.posture !== 'SEATED' || cafe.activeSeatIndex !== me.seatIndex) {
+            cafe.startSitTransition(me.seatIndex);
+          }
+        } else {
+          shouldAutoSnapSeatOnJoin = false;
+        }
+      }
+    }
+  });
+
+  socket.on('world:poses_snapshot', (payload: { serverTimeMs: number; poses: RemotePoseEntry[] }) => {
+    pushRemotePosesSnapshot(payload.serverTimeMs, payload.poses);
+  });
+
+  socket.on('okey:snapshot', (payload) => {
+    set({ turnDeadlineMs: payload.turnDeadlineMs });
+    void syncOkeySnapshot(payload.state, payload.actionLog);
+  });
+
+  socket.on('okey:dice_rolled', (payload) => {
+    void triggerOkeyDiceVisual(payload.rolledByName);
+  });
+
+  socket.on('okey:penalty_notice', (payload) => {
+    useCafeStore.getState().showToast(payload.message);
+  });
+
+  socket.on('rtc:voice_state', (payload) => {
+    useVoiceStore.getState().setPeerVoiceState(payload.playerId, {
+      speaking: payload.speaking,
+      muted: payload.muted,
+    });
+  });
+}
+
+function applyJoinAck(
+  ack: Extract<RoomJoinAck, { ok: true }>,
+  set: (partial: Partial<MultiplayerStoreState>) => void
+): void {
+  const serverUrl = resolveServerConfig().url ?? '';
+  const me = ack.room.players.find((p) => p.playerId === ack.playerId);
+  const displayName = me?.displayName ?? 'Oyuncu';
+
+  const session: StoredRoomSession = {
+    roomCode: ack.roomCode,
+    playerName: displayName,
+    reconnectToken: ack.reconnectToken,
+    playerId: ack.playerId,
+    serverUrl,
+  };
+  saveRoomSession(session);
+
+  set({
+    playMode: 'multiplayer',
+    connectionStatus: 'connected',
+    connectionError: null,
+    roomCode: ack.roomCode,
+    localPlayerId: ack.playerId,
+    localPlayerName: displayName,
+    room: ack.room,
+    turnDeadlineMs: ack.room.turnDeadlineMs,
+    savedSession: session,
+    isBusy: false,
+  });
+
+  const socket = getActiveSocket();
+  if (socket) {
+    spatialVoiceManager.bindSocket(socket, ack.playerId);
+    spatialVoiceManager.syncPeers(ack.room.players, ack.playerId);
+  }
+
+  useCafeStore.setState({ doorOpen: ack.room.doorOpen });
+  useCafeStore.getState().enterCafe();
+
+  if (me?.isPhysicallySeated && me.seatIndex !== null) {
+    useCafeStore.getState().startSitTransition(me.seatIndex);
+  }
+
+  if (ack.gameState) {
+    void syncOkeySnapshot(ack.gameState);
+  } else {
+    void resetOkeyClient();
+  }
+}
+
+export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => ({
+  playMode: 'menu',
+  connectionStatus: 'idle',
+  connectionError: null,
+  roomCode: null,
+  localPlayerId: null,
+  localPlayerName: 'Misafir',
+  room: null,
+  turnDeadlineMs: null,
+  savedSession: typeof window !== 'undefined' ? loadRoomSession() : null,
+  isBusy: false,
+
+  setLocalPlayerName: (localPlayerName) => set({ localPlayerName }),
+
+  refreshSavedSession: () => set({ savedSession: loadRoomSession() }),
+
+  startSoloMode: (playerName) => {
+    const cleanName = playerName.trim() || 'Misafir';
+    spatialVoiceManager.teardown();
+    clearRemotePoses();
+    disconnectActiveSocket();
+    boundListenersSocket = null;
+
+    set({
+      playMode: 'solo',
+      connectionStatus: 'idle',
+      connectionError: null,
+      roomCode: null,
+      localPlayerId: 'local_solo_player',
+      localPlayerName: cleanName,
+      room: null,
+      turnDeadlineMs: null,
+      isBusy: false,
+    });
+
+    useCafeStore.setState({
+      posture: 'STANDING',
+      activeSeatIndex: null,
+      doorOpen: false,
+      hoveredPrompt: null,
+    });
+    useCafeStore.getState().enterCafe();
+    void resetOkeyClient();
+  },
+
+  createRoom: async (playerName) => {
+    const cleanName = playerName.trim() || 'Misafir';
+    const resolved = resolveServerConfig();
+    if (!resolved.url) {
+      set({
+        connectionStatus: 'error',
+        connectionError: 'Sunucu adresi yapılandırılmamış. Sağ üstteki ayarlardan sunucu ekleyin.',
+      });
+      return false;
+    }
+
+    set({ isBusy: true, connectionStatus: 'connecting', connectionError: null });
+    const socket = getOrCreateSocket(resolved.url);
+    if (!socket) {
+      set({ isBusy: false, connectionStatus: 'error', connectionError: 'Soket başlatılamadı.' });
+      return false;
+    }
+
+    attachSocketListeners(socket, get, set);
+    clearRemotePoses();
+
+    return new Promise<boolean>((resolve) => {
+      const timeout = setTimeout(() => {
+        set({
+          isBusy: false,
+          connectionStatus: 'error',
+          connectionError: 'Sunucuya bağlanılamadı (zaman aşımı).',
+        });
+        resolve(false);
+      }, 6500);
+
+      const sendCreate = () => {
+        socket.emit('room:create', { playerName: cleanName }, (ack) => {
+          clearTimeout(timeout);
+          if (!ack.ok) {
+            set({ isBusy: false, connectionStatus: 'error', connectionError: ack.error });
+            resolve(false);
+            return;
+          }
+          shouldAutoSnapSeatOnJoin = false;
+          applyJoinAck(ack, set);
+          resolve(true);
+        });
+      };
+
+      if (socket.connected) {
+        sendCreate();
+      } else {
+        socket.once('connect', sendCreate);
+      }
+    });
+  },
+
+  joinRoom: async (roomCodeInput, playerName, reconnectToken) => {
+    const cleanCode = roomCodeInput.trim().toUpperCase();
+    const cleanName = playerName.trim() || 'Misafir';
+    if (cleanCode.length !== 6) {
+      set({ connectionError: 'Oda kodu 6 karakter olmalıdır.' });
+      return false;
+    }
+
+    const resolved = resolveServerConfig();
+    if (!resolved.url) {
+      set({
+        connectionStatus: 'error',
+        connectionError: 'Sunucu adresi yapılandırılmamış.',
+      });
+      return false;
+    }
+
+    set({ isBusy: true, connectionStatus: 'connecting', connectionError: null });
+    const socket = getOrCreateSocket(resolved.url);
+    if (!socket) {
+      set({ isBusy: false, connectionStatus: 'error', connectionError: 'Soket başlatılamadı.' });
+      return false;
+    }
+
+    attachSocketListeners(socket, get, set);
+    clearRemotePoses();
+
+    // Aynı oda kodu için kayıtlı reconnectToken varsa otomatik kullan
+    const stored = loadRoomSession();
+    const effectiveToken =
+      reconnectToken ?? (stored && stored.roomCode === cleanCode ? stored.reconnectToken : undefined);
+
+    return new Promise<boolean>((resolve) => {
+      const timeout = setTimeout(() => {
+        set({
+          isBusy: false,
+          connectionStatus: 'error',
+          connectionError: 'Sunucuya bağlanılamadı (zaman aşımı).',
+        });
+        resolve(false);
+      }, 6500);
+
+      const sendJoin = () => {
+        socket.emit(
+          'room:join',
+          {
+            roomCode: cleanCode,
+            playerName: cleanName,
+            reconnectToken: effectiveToken,
+          },
+          (ack) => {
+            clearTimeout(timeout);
+            if (!ack.ok) {
+              set({ isBusy: false, connectionStatus: 'error', connectionError: ack.error });
+              resolve(false);
+              return;
+            }
+            shouldAutoSnapSeatOnJoin = true;
+            applyJoinAck(ack, set);
+            resolve(true);
+          }
+        );
+      };
+
+      if (socket.connected) {
+        sendJoin();
+      } else {
+        socket.once('connect', sendJoin);
+      }
+    });
+  },
+
+  reconnectSavedSession: async () => {
+    const saved = loadRoomSession();
+    if (!saved) return false;
+    return get().joinRoom(saved.roomCode, saved.playerName, saved.reconnectToken);
+  },
+
+  leaveToMenu: () => {
+    const socket = getActiveSocket();
+    if (socket && socket.connected && get().playMode === 'multiplayer') {
+      socket.emit('room:leave', () => {});
+    }
+
+    spatialVoiceManager.teardown();
+    clearRemotePoses();
+    clearRoomSession();
+    disconnectActiveSocket();
+    boundListenersSocket = null;
+
+    set({
+      playMode: 'menu',
+      connectionStatus: 'idle',
+      connectionError: null,
+      roomCode: null,
+      localPlayerId: null,
+      room: null,
+      turnDeadlineMs: null,
+      savedSession: null,
+      isBusy: false,
+    });
+
+    if (typeof document !== 'undefined' && document.pointerLockElement) {
+      document.exitPointerLock();
+    }
+
+    useCafeStore.setState({
+      hasEnteredCafe: false,
+      isPaused: false,
+      isPointerLocked: false,
+      posture: 'STANDING',
+      activeSeatIndex: null,
+      doorOpen: false,
+      hoveredPrompt: null,
+    });
+    void resetOkeyClient();
+  },
+
+  requestSit: async (seatIndex) => {
+    if (get().playMode !== 'multiplayer') return true;
+    const socket = getActiveSocket();
+    if (!socket || !socket.connected) {
+      useCafeStore.getState().showToast('Sunucu bağlantısı yok.');
+      return false;
+    }
+
+    return new Promise<boolean>((resolve) => {
+      socket.emit('world:sit', { seatIndex }, (ack) => {
+        if (!ack.ok) {
+          useCafeStore.getState().showToast(ack.error);
+          resolve(false);
+          return;
+        }
+        useCafeStore.getState().startSitTransition(seatIndex);
+        resolve(true);
+      });
+    });
+  },
+
+  requestStand: async () => {
+    if (get().playMode !== 'multiplayer') return;
+    const socket = getActiveSocket();
+    if (!socket || !socket.connected) return;
+
+    await new Promise<void>((resolve) => {
+      socket.emit('world:stand', () => resolve());
+    });
+  },
+
+  requestToggleDoor: () => {
+    if (get().playMode !== 'multiplayer') {
+      useCafeStore.getState().toggleDoor();
+      return;
+    }
+    const socket = getActiveSocket();
+    if (!socket || !socket.connected) return;
+    socket.emit('world:toggle_door', (ack) => {
+      if (!ack.ok) {
+        useCafeStore.getState().showToast(ack.error);
+      }
+    });
+  },
+
+  requestStartWithBots: async () => {
+    const socket = getActiveSocket();
+    if (!socket || !socket.connected) return;
+
+    await new Promise<void>((resolve) => {
+      socket.emit('room:start_with_bots', (ack) => {
+        if (!ack.ok) {
+          useCafeStore.getState().showToast(ack.error);
+        }
+        resolve();
+      });
+    });
+  },
+
+  emitPose: (pose) => {
+    if (get().playMode !== 'multiplayer') return;
+    const socket = getActiveSocket();
+    if (!socket || !socket.connected) return;
+    socket.volatile.emit('world:pose', pose);
+  },
+
+  emitRollDice: () => {
+    const socket = getActiveSocket();
+    if (!socket || !socket.connected) return;
+    socket.emit('okey:roll_dice', (ack) => {
+      if (!ack.ok) {
+        useCafeStore.getState().showToast(ack.error);
+      }
+    });
+  },
+
+  emitOkeyAction: (action) => {
+    const socket = getActiveSocket();
+    if (!socket || !socket.connected) return;
+    socket.emit('okey:action', action as ClientOkeyActionPayload, (ack) => {
+      if (!ack.ok) {
+        useCafeStore.getState().showToast(ack.error);
+      }
+    });
+  },
+
+  emitNextRound: () => {
+    const socket = getActiveSocket();
+    if (!socket || !socket.connected) return;
+    socket.emit('okey:next_round', (ack) => {
+      if (!ack.ok) {
+        useCafeStore.getState().showToast(ack.error);
+      }
+    });
+  },
+
+  emitNewMatch: () => {
+    const socket = getActiveSocket();
+    if (!socket || !socket.connected) return;
+    socket.emit('okey:new_match', (ack) => {
+      if (!ack.ok) {
+        useCafeStore.getState().showToast(ack.error);
+      }
+    });
+  },
+}));

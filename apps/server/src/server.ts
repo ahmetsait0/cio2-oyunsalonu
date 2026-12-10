@@ -1,0 +1,340 @@
+import http from 'node:http';
+import cors from 'cors';
+import express from 'express';
+import { Server } from 'socket.io';
+import type { GameAction } from '@kafe101/okey-engine';
+import {
+  okeyActionSchema,
+  posePacketSchema,
+  roomCreateSchema,
+  roomJoinSchema,
+  rtcAnswerSchema,
+  rtcIceSchema,
+  rtcOfferSchema,
+  rtcVoiceStateSchema,
+  sitSchema,
+  type ClientToServerEvents,
+  type ServerHealthResponse,
+  type ServerToClientEvents,
+} from '@kafe101/shared';
+import { isAllowedOrigin } from './cors';
+import type { GameRoomTimingOptions } from './rooms/game-room';
+import { RoomManager } from './rooms/room-manager';
+
+export interface KafeServerOptions {
+  port?: number;
+  timing?: GameRoomTimingOptions;
+}
+
+export interface KafeServerInstance {
+  app: express.Express;
+  httpServer: http.Server;
+  io: Server<ClientToServerEvents, ServerToClientEvents>;
+  roomManager: RoomManager;
+  listen: (port?: number) => Promise<number>;
+  close: () => Promise<void>;
+}
+
+export function createKafeServer(options?: KafeServerOptions): KafeServerInstance {
+  const startedAtMs = Date.now();
+  const app = express();
+
+  app.use(
+    cors({
+      origin(origin, callback) {
+        if (isAllowedOrigin(origin)) {
+          callback(null, true);
+        } else {
+          callback(new Error(`CORS engellendi: ${origin}`));
+        }
+      },
+      credentials: true,
+    })
+  );
+  app.use(express.json());
+
+  const httpServer = http.createServer(app);
+
+  const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
+    cors: {
+      origin(origin, callback) {
+        if (isAllowedOrigin(origin)) {
+          callback(null, true);
+        } else {
+          callback(new Error(`Socket.io CORS engellendi: ${origin}`));
+        }
+      },
+      credentials: true,
+    },
+    transports: ['websocket', 'polling'],
+    pingInterval: 15000,
+    pingTimeout: 10000,
+  });
+
+  const roomManager = new RoomManager(io, options?.timing);
+
+  app.get('/health', (_req, res) => {
+    const payload: ServerHealthResponse = {
+      ok: true,
+      service: 'kafe-101-server',
+      version: '0.2.0',
+      uptimeSec: Math.floor((Date.now() - startedAtMs) / 1000),
+      connectedClients: io.engine.clientsCount,
+      timestampMs: Date.now(),
+    };
+    res.json(payload);
+  });
+
+  io.on('connection', (socket) => {
+    socket.emit('server:welcome', {
+      socketId: socket.id,
+      serverTimeMs: Date.now(),
+    });
+
+    socket.on('ping:check', (ack) => {
+      if (typeof ack === 'function') {
+        ack(Date.now());
+      }
+    });
+
+    socket.on('room:create', (payload, ack) => {
+      const parsed = roomCreateSchema.safeParse(payload);
+      if (!parsed.success) {
+        ack?.({ ok: false, error: parsed.error.issues[0]?.message ?? 'Geçersiz istek.' });
+        return;
+      }
+
+      const created = roomManager.createRoom(parsed.data.playerName, socket.id);
+      void socket.join(created.room.roomCode);
+
+      ack?.({
+        ok: true,
+        roomCode: created.room.roomCode,
+        playerId: created.playerId,
+        reconnectToken: created.reconnectToken,
+        room: created.room.getPublicState(),
+        gameState: created.room.getSanitizedGameStateFor(created.playerId),
+      });
+    });
+
+    socket.on('room:join', (payload, ack) => {
+      const parsed = roomJoinSchema.safeParse(payload);
+      if (!parsed.success) {
+        ack?.({ ok: false, error: parsed.error.issues[0]?.message ?? 'Geçersiz oda bilgisi.' });
+        return;
+      }
+
+      const joined = roomManager.joinRoom(
+        parsed.data.roomCode,
+        parsed.data.playerName,
+        socket.id,
+        parsed.data.reconnectToken
+      );
+
+      if (!joined.ok) {
+        ack?.({ ok: false, error: joined.error });
+        return;
+      }
+
+      void socket.join(joined.room.roomCode);
+      const sanitized = joined.room.getSanitizedGameStateFor(joined.playerId);
+
+      ack?.({
+        ok: true,
+        roomCode: joined.room.roomCode,
+        playerId: joined.playerId,
+        reconnectToken: joined.reconnectToken,
+        room: joined.room.getPublicState(),
+        gameState: sanitized,
+      });
+
+      if (sanitized) {
+        socket.emit('okey:snapshot', {
+          state: sanitized,
+          turnDeadlineMs: joined.room.getPublicState().turnDeadlineMs,
+        });
+      }
+    });
+
+    socket.on('room:leave', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (membership) {
+        void socket.leave(membership.room.roomCode);
+      }
+      roomManager.leaveSocket(socket.id);
+      ack?.({ ok: true });
+    });
+
+    socket.on('room:start_with_bots', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      ack?.(membership.room.startWithBots(membership.playerId));
+    });
+
+    socket.on('world:pose', (payload) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) return;
+      const parsed = posePacketSchema.safeParse(payload);
+      if (!parsed.success) return;
+      membership.room.updatePose(membership.playerId, parsed.data);
+    });
+
+    socket.on('world:sit', (payload, ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      const parsed = sitSchema.safeParse(payload);
+      if (!parsed.success) {
+        ack?.({ ok: false, error: 'Geçersiz koltuk indeksi.' });
+        return;
+      }
+      ack?.(membership.room.sit(membership.playerId, parsed.data.seatIndex));
+    });
+
+    socket.on('world:stand', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      ack?.(membership.room.stand(membership.playerId));
+    });
+
+    socket.on('world:toggle_door', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      ack?.(membership.room.toggleDoor());
+    });
+
+    socket.on('okey:roll_dice', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      ack?.(membership.room.rollDice(membership.playerId));
+    });
+
+    socket.on('okey:action', (payload, ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      const parsed = okeyActionSchema.safeParse(payload);
+      if (!parsed.success) {
+        ack?.({ ok: false, error: 'Geçersiz Okey aksiyonu.' });
+        return;
+      }
+      ack?.(membership.room.handleOkeyAction(membership.playerId, parsed.data as GameAction));
+    });
+
+    socket.on('okey:next_round', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      ack?.(membership.room.nextRound(membership.playerId));
+    });
+
+    socket.on('okey:new_match', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      ack?.(membership.room.newMatch(membership.playerId));
+    });
+
+    // WebRTC Mesh Sinyalizasyon (yalnızca aynı oda içindeki hedefe yönlendirilir)
+    socket.on('rtc:offer', (payload) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) return;
+      const parsed = rtcOfferSchema.safeParse(payload);
+      if (!parsed.success) return;
+      const targetSocketId = membership.room.getPlayerSocketId(parsed.data.toPlayerId);
+      if (!targetSocketId) return;
+      io.to(targetSocketId).emit('rtc:offer', {
+        fromPlayerId: membership.playerId,
+        sdp: parsed.data.sdp,
+      });
+    });
+
+    socket.on('rtc:answer', (payload) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) return;
+      const parsed = rtcAnswerSchema.safeParse(payload);
+      if (!parsed.success) return;
+      const targetSocketId = membership.room.getPlayerSocketId(parsed.data.toPlayerId);
+      if (!targetSocketId) return;
+      io.to(targetSocketId).emit('rtc:answer', {
+        fromPlayerId: membership.playerId,
+        sdp: parsed.data.sdp,
+      });
+    });
+
+    socket.on('rtc:ice', (payload) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) return;
+      const parsed = rtcIceSchema.safeParse(payload);
+      if (!parsed.success) return;
+      const targetSocketId = membership.room.getPlayerSocketId(parsed.data.toPlayerId);
+      if (!targetSocketId) return;
+      io.to(targetSocketId).emit('rtc:ice', {
+        fromPlayerId: membership.playerId,
+        candidate: parsed.data.candidate,
+      });
+    });
+
+    socket.on('rtc:voice_state', (payload) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) return;
+      const parsed = rtcVoiceStateSchema.safeParse(payload);
+      if (!parsed.success) return;
+      membership.room.updateVoiceState(
+        membership.playerId,
+        parsed.data.speaking,
+        parsed.data.muted
+      );
+    });
+
+    socket.on('disconnect', () => {
+      roomManager.handleDisconnect(socket.id);
+    });
+  });
+
+  const listen = (port = options?.port ?? Number(process.env.PORT ?? 3001)): Promise<number> =>
+    new Promise((resolve) => {
+      httpServer.listen(port, '0.0.0.0', () => {
+        const addr = httpServer.address();
+        const boundPort = typeof addr === 'object' && addr ? addr.port : port;
+        resolve(boundPort);
+      });
+    });
+
+  const close = (): Promise<void> =>
+    new Promise((resolve) => {
+      roomManager.destroyAll();
+      io.close(() => {
+        httpServer.close(() => resolve());
+      });
+    });
+
+  return {
+    app,
+    httpServer,
+    io,
+    roomManager,
+    listen,
+    close,
+  };
+}

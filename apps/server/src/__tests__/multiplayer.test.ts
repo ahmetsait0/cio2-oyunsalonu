@@ -1,0 +1,403 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { io as createClient, type Socket } from 'socket.io-client';
+import type {
+  ClientToServerEvents,
+  RoomPublicState,
+  ServerToClientEvents,
+} from '@kafe101/shared';
+import type { PlayerSeatIndex, SanitizedGameState } from '@kafe101/okey-engine';
+import { createKafeServer, type KafeServerInstance } from '../server';
+
+type TypedClientSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
+
+function connectClient(port: number): Promise<TypedClientSocket> {
+  return new Promise((resolve, reject) => {
+    const client: TypedClientSocket = createClient(`http://127.0.0.1:${port}`, {
+      transports: ['websocket'],
+      forceNew: true,
+    });
+    client.once('connect', () => resolve(client));
+    client.once('connect_error', reject);
+  });
+}
+
+function waitForEvent<T>(
+  socket: TypedClientSocket,
+  event: keyof ServerToClientEvents,
+  predicate?: (data: T) => boolean,
+  timeoutMs = 5000
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      socket.off(event, handler as never);
+      reject(new Error(`Timeout waiting for ${String(event)}`));
+    }, timeoutMs);
+
+    const handler = (data: T) => {
+      if (!predicate || predicate(data)) {
+        clearTimeout(timer);
+        socket.off(event, handler as never);
+        resolve(data);
+      }
+    };
+    socket.on(event, handler as never);
+  });
+}
+
+describe('Authoritative Multiplayer Server & Spatial Signaling', () => {
+  const servers: KafeServerInstance[] = [];
+  const clients: TypedClientSocket[] = [];
+
+  afterEach(async () => {
+    for (const c of clients) {
+      c.disconnect();
+    }
+    clients.length = 0;
+
+    for (const s of servers) {
+      await s.close();
+    }
+    servers.length = 0;
+  });
+
+  async function bootTestServer(timing?: NonNullable<Parameters<typeof createKafeServer>[0]>['timing']) {
+    const server = createKafeServer({ port: 0, timing });
+    servers.push(server);
+    const port = await server.listen(0);
+    return { server, port };
+  }
+
+  it('creates 6-char room code, joins second player, and enforces server-side chair lock', async () => {
+    const { port } = await bootTestServer();
+    const c1 = await connectClient(port);
+    const c2 = await connectClient(port);
+    clients.push(c1, c2);
+
+    const createRes = await c1.emitWithAck('room:create', { playerName: 'Ahmet' });
+    expect(createRes.ok).toBe(true);
+    if (!createRes.ok) return;
+    expect(createRes.roomCode).toMatch(/^[A-Z0-9]{6}$/);
+
+    const joinRes = await c2.emitWithAck('room:join', {
+      roomCode: createRes.roomCode,
+      playerName: 'Mehmet',
+    });
+    expect(joinRes.ok).toBe(true);
+    if (!joinRes.ok) return;
+    expect(joinRes.room.players).toHaveLength(2);
+
+    // Koltuk 0'a Ahmet oturur
+    const sit1 = await c1.emitWithAck('world:sit', { seatIndex: 0 });
+    expect(sit1.ok).toBe(true);
+
+    // Aynı koltuğa Mehmet oturamaz!
+    const sitConflict = await c2.emitWithAck('world:sit', { seatIndex: 0 });
+    expect(sitConflict.ok).toBe(false);
+
+    // Farklı koltuğa oturabilir
+    const sit2 = await c2.emitWithAck('world:sit', { seatIndex: 1 });
+    expect(sit2.ok).toBe(true);
+  });
+
+  it('starts with bots, rolls authoritative dice, and masks private hands per player (anti-cheat)', async () => {
+    const { port } = await bootTestServer({ diceSettleMs: 50, botStepMs: 80 });
+    const c1 = await connectClient(port);
+    const c2 = await connectClient(port);
+    clients.push(c1, c2);
+
+    const createRes = await c1.emitWithAck('room:create', { playerName: 'Ahmet' });
+    if (!createRes.ok) throw new Error(createRes.error);
+
+    const joinRes = await c2.emitWithAck('room:join', {
+      roomCode: createRes.roomCode,
+      playerName: 'Mehmet',
+    });
+    if (!joinRes.ok) throw new Error(joinRes.error);
+
+    await c1.emitWithAck('world:sit', { seatIndex: 0 });
+    await c2.emitWithAck('world:sit', { seatIndex: 1 });
+
+    const rollingPromise1 = waitForEvent<{ state: SanitizedGameState }>(
+      c1,
+      'okey:snapshot',
+      (p) => p.state.phase === 'ROLLING_DICE'
+    );
+    const rollingPromise2 = waitForEvent<{ state: SanitizedGameState }>(
+      c2,
+      'okey:snapshot',
+      (p) => p.state.phase === 'ROLLING_DICE'
+    );
+
+    const startRes = await c1.emitWithAck('room:start_with_bots');
+    expect(startRes.ok).toBe(true);
+    await Promise.all([rollingPromise1, rollingPromise2]);
+
+    const dealtPromise1 = waitForEvent<{ state: SanitizedGameState }>(
+      c1,
+      'okey:snapshot',
+      (p) => p.state.phase === 'PLAYING'
+    );
+    const dealtPromise2 = waitForEvent<{ state: SanitizedGameState }>(
+      c2,
+      'okey:snapshot',
+      (p) => p.state.phase === 'PLAYING'
+    );
+
+    const rollRes = await c1.emitWithAck('okey:roll_dice');
+    expect(rollRes.ok).toBe(true);
+
+    const [snap1, snap2] = await Promise.all([dealtPromise1, dealtPromise2]);
+
+    // Ahmet (Seat 0) yalnızca kendi elini görür, Mehmet (Seat 1) ve botları GÖREMEZ
+    expect(snap1.state.viewerSeat).toBe(0);
+    expect(snap1.state.players[0].hand?.length).toBeGreaterThanOrEqual(21);
+    expect(snap1.state.players[1].hand).toBeUndefined();
+    expect(snap1.state.players[2].hand).toBeUndefined();
+    expect(snap1.state.players[3].hand).toBeUndefined();
+    expect('drawPile' in snap1.state).toBe(false);
+
+    // Mehmet (Seat 1) yalnızca kendi elini görür
+    expect(snap2.state.viewerSeat).toBe(1);
+    expect(snap2.state.players[1].hand?.length).toBeGreaterThanOrEqual(21);
+    expect(snap2.state.players[0].hand).toBeUndefined();
+  });
+
+  it('rejects out-of-turn actions and lets the active player draw/discard authoritatively', async () => {
+    const { port } = await bootTestServer({ diceSettleMs: 30, botStepMs: 60 });
+    const c1 = await connectClient(port);
+    const c2 = await connectClient(port);
+    clients.push(c1, c2);
+
+    const createRes = await c1.emitWithAck('room:create', { playerName: 'Ahmet' });
+    if (!createRes.ok) throw new Error(createRes.error);
+    await c2.emitWithAck('room:join', { roomCode: createRes.roomCode, playerName: 'Mehmet' });
+
+    await c1.emitWithAck('world:sit', { seatIndex: 0 });
+    await c2.emitWithAck('world:sit', { seatIndex: 1 });
+    await c1.emitWithAck('room:start_with_bots');
+
+    const playingHumanPromise = waitForEvent<{ state: SanitizedGameState }>(
+      c1,
+      'okey:snapshot',
+      (p) =>
+        p.state.phase === 'PLAYING' &&
+        (p.state.turn?.activeSeat === 0 || p.state.turn?.activeSeat === 1)
+    );
+    await c1.emitWithAck('okey:roll_dice');
+    const snapAtHuman = await playingHumanPromise;
+    const activeSeat = snapAtHuman.state.turn!.activeSeat as 0 | 1;
+    const idleSeat = activeSeat === 0 ? 1 : 0;
+    const activeClient = activeSeat === 0 ? c1 : c2;
+    const idleClient = activeSeat === 0 ? c2 : c1;
+
+    // Sıra aktif koltuktayken diğer oyuncu hamle yapamaz (impersonation veya sıra dışı aksiyon reddi)
+    const illegal = await idleClient.emitWithAck('okey:action', {
+      type: 'DRAW_FROM_DECK',
+      seat: idleSeat,
+    });
+    expect(illegal.ok).toBe(false);
+
+    const fakeSeat = await idleClient.emitWithAck('okey:action', {
+      type: 'DISCARD_TILE',
+      seat: activeSeat,
+      tileId: 'x',
+    });
+    expect(fakeSeat.ok).toBe(false);
+
+    // Aktif oyuncu gerekirse kart çeker (başlangıç oyuncusu 22 taşla zaten AWAITING_ACTION_OR_DISCARD olur)
+    let stateToDiscard: SanitizedGameState = snapAtHuman.state;
+    if (snapAtHuman.state.turn?.subPhase === 'AWAITING_DRAW') {
+      const actionReadyPromise = waitForEvent<{ state: SanitizedGameState }>(
+        activeClient,
+        'okey:snapshot',
+        (p) =>
+          p.state.turn?.activeSeat === activeSeat &&
+          p.state.turn?.subPhase === 'AWAITING_ACTION_OR_DISCARD'
+      );
+      const drawOk = await activeClient.emitWithAck('okey:action', {
+        type: 'DRAW_FROM_DECK',
+        seat: activeSeat,
+      });
+      expect(drawOk.ok).toBe(true);
+      stateToDiscard = (await actionReadyPromise).state;
+    } else {
+      // Başlangıç oyuncusu için de kendi snapshot'ında elinin geldiğinden emin ol
+      if ((stateToDiscard.players[activeSeat].hand?.length ?? 0) === 0) {
+        stateToDiscard = (
+          await waitForEvent<{ state: SanitizedGameState }>(
+            activeClient,
+            'okey:snapshot',
+            (p) => (p.state.players[activeSeat].hand?.length ?? 0) > 0
+          )
+        ).state;
+      }
+    }
+
+    const activeStateOnOwnSocket =
+      stateToDiscard.viewerSeat === activeSeat
+        ? stateToDiscard
+        : (
+            await waitForEvent<{ state: SanitizedGameState }>(
+              activeClient,
+              'okey:snapshot',
+              (p) => (p.state.players[activeSeat].hand?.length ?? 0) > 0
+            )
+          ).state;
+
+    const tileToDiscard = activeStateOnOwnSocket.players[activeSeat].hand![0]!;
+
+    const discOk = await activeClient.emitWithAck('okey:action', {
+      type: 'DISCARD_TILE',
+      seat: activeSeat,
+      tileId: tileToDiscard.id,
+    });
+    expect(discOk.ok).toBe(true);
+  });
+
+  it('preserves seat and private hand across disconnect and restores them on reconnect', async () => {
+    const { port } = await bootTestServer({ diceSettleMs: 30, botStepMs: 120, turnTimeoutMs: 20_000 });
+    const c1 = await connectClient(port);
+    clients.push(c1);
+
+    const createRes = await c1.emitWithAck('room:create', { playerName: 'Ahmet' });
+    if (!createRes.ok) throw new Error(createRes.error);
+
+    await c1.emitWithAck('world:sit', { seatIndex: 0 });
+    await c1.emitWithAck('room:start_with_bots');
+
+    const dealtPromise = waitForEvent<{ state: SanitizedGameState }>(
+      c1,
+      'okey:snapshot',
+      (p) => p.state.phase === 'PLAYING' && (p.state.players[0].hand?.length ?? 0) >= 21
+    );
+    await c1.emitWithAck('okey:roll_dice');
+    const dealt = await dealtPromise;
+    const originalHandIds = dealt.state.players[0].hand!.map((t) => t.id);
+
+    // Bağlantıyı kopar
+    c1.disconnect();
+    await new Promise((r) => setTimeout(r, 60));
+
+    // Aynı oda kodu ve reconnectToken ile yeni soketle bağlan
+    const c1Reconnected = await connectClient(port);
+    clients.push(c1Reconnected);
+
+    const rejoinRes = await c1Reconnected.emitWithAck('room:join', {
+      roomCode: createRes.roomCode,
+      playerName: 'Ahmet',
+      reconnectToken: createRes.reconnectToken,
+    });
+    expect(rejoinRes.ok).toBe(true);
+    if (!rejoinRes.ok) return;
+
+    expect(rejoinRes.playerId).toBe(createRes.playerId);
+    expect(rejoinRes.gameState?.viewerSeat).toBe(0);
+    expect(rejoinRes.gameState?.players[0].hand?.map((t) => t.id)).toEqual(originalHandIds);
+  });
+
+  it('auto-plays safe move when standing/idle player exceeds turn timeout so game never deadlocks', async () => {
+    const { port } = await bootTestServer({
+      diceSettleMs: 25,
+      botStepMs: 40,
+      turnTimeoutMs: 180,
+      disconnectedTurnTimeoutMs: 120,
+    });
+    const c1 = await connectClient(port);
+    clients.push(c1);
+
+    const createRes = await c1.emitWithAck('room:create', { playerName: 'Ahmet' });
+    if (!createRes.ok) throw new Error(createRes.error);
+
+    await c1.emitWithAck('world:sit', { seatIndex: 0 });
+    await c1.emitWithAck('room:start_with_bots');
+
+    const seat0TurnPromise = waitForEvent<{ state: SanitizedGameState }>(
+      c1,
+      'okey:snapshot',
+      (p) => p.state.phase === 'PLAYING' && p.state.turn?.activeSeat === 0
+    );
+    await c1.emitWithAck('okey:roll_dice');
+    const seat0Turn = await seat0TurnPromise;
+    const initialTurnNumber = seat0Turn.state.turn!.turnNumber;
+
+    // Oyuncu masadan kalkıp kahveye yürüsün ve hamle yapmasın
+    const standAck = await c1.emitWithAck('world:stand');
+    expect(standAck.ok).toBe(true);
+
+    // Timeout (180ms) dolunca sunucu otomatik SAFE_FALLBACK hamlesi yapıp sırayı ilerletmeli
+    const nextTurn = await waitForEvent<{ state: SanitizedGameState }>(
+      c1,
+      'okey:snapshot',
+      (p) =>
+        p.state.phase === 'PLAYING' &&
+        (p.state.turn?.turnNumber ?? 0) > initialTurnNumber &&
+        p.state.turn?.activeSeat !== 0,
+      3000
+    );
+    expect(nextTurn.state.turn?.activeSeat).not.toBe(0);
+  });
+
+  it('broadcasts 20Hz pose snapshots and relays WebRTC signaling inside the room', async () => {
+    const { port } = await bootTestServer({ poseBroadcastMs: 30 });
+    const c1 = await connectClient(port);
+    const c2 = await connectClient(port);
+    clients.push(c1, c2);
+
+    const createRes = await c1.emitWithAck('room:create', { playerName: 'Ahmet' });
+    if (!createRes.ok) throw new Error(createRes.error);
+    const joinRes = await c2.emitWithAck('room:join', {
+      roomCode: createRes.roomCode,
+      playerName: 'Mehmet',
+    });
+    if (!joinRes.ok) throw new Error(joinRes.error);
+
+    const posePromise = waitForEvent<{
+      serverTimeMs: number;
+      poses: { playerId: string; position: [number, number, number]; actionState: string }[];
+    }>(c2, 'world:poses_snapshot', (snap) =>
+      snap.poses.some((p) => p.playerId === createRes.playerId && p.actionState === 'running')
+    );
+
+    c1.emit('world:pose', {
+      position: [1.5, 0, 2.2],
+      yaw: 0.7,
+      pitch: -0.1,
+      actionState: 'running',
+    });
+
+    const poseSnap = await posePromise;
+    const ahmetPose = poseSnap.poses.find((p) => p.playerId === createRes.playerId);
+    expect(ahmetPose?.position).toEqual([1.5, 0, 2.2]);
+
+    // WebRTC Offer & Voice State Relay
+    const offerPromise = waitForEvent<{ fromPlayerId: string; sdp: { type: string; sdp?: string } }>(
+      c2,
+      'rtc:offer'
+    );
+    c1.emit('rtc:offer', {
+      toPlayerId: joinRes.playerId,
+      sdp: { type: 'offer', sdp: 'v=0-fake-sdp' },
+    });
+    const receivedOffer = await offerPromise;
+    expect(receivedOffer.fromPlayerId).toBe(createRes.playerId);
+    expect(receivedOffer.sdp.sdp).toBe('v=0-fake-sdp');
+
+    const voicePromise = waitForEvent<{ playerId: string; speaking: boolean; muted: boolean }>(
+      c2,
+      'rtc:voice_state'
+    );
+    c1.emit('rtc:voice_state', { speaking: true, muted: false });
+    const voiceState = await voicePromise;
+    expect(voiceState).toEqual({
+      playerId: createRes.playerId,
+      speaking: true,
+      muted: false,
+    });
+
+    // Kapı senkronizasyonu kontrolü
+    const doorPromise = waitForEvent<RoomPublicState>(c2, 'room:state', (r) => r.doorOpen === true);
+    await c1.emitWithAck('world:toggle_door');
+    const roomAfterDoor = await doorPromise;
+    expect(roomAfterDoor.doorOpen).toBe(true);
+  });
+});
