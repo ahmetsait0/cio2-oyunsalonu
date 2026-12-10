@@ -24,9 +24,9 @@ import {
   type ServerHealthResponse,
   type ServerToClientEvents,
 } from '@kafe101/shared';
-import { isAllowedOrigin } from './cors';
-import type { GameRoomTimingOptions } from './rooms/game-room';
-import { RoomManager } from './rooms/room-manager';
+import { isAllowedOrigin } from './cors.js';
+import type { GameRoomTimingOptions } from './rooms/game-room.js';
+import { RoomManager } from './rooms/room-manager.js';
 
 export interface KafeServerOptions {
   port?: number;
@@ -42,6 +42,15 @@ export interface KafeServerInstance {
   close: () => Promise<void>;
 }
 
+/**
+ * Fonksiyon olmayan bir `ack` parametresiyle sunucunun çökmesini önler (Remote DoS koruması).
+ */
+function safeAck<T>(ack: unknown, payload: T): void {
+  if (typeof ack === 'function') {
+    (ack as (value: T) => void)(payload);
+  }
+}
+
 export function createKafeServer(options?: KafeServerOptions): KafeServerInstance {
   const startedAtMs = Date.now();
   const app = express();
@@ -49,11 +58,7 @@ export function createKafeServer(options?: KafeServerOptions): KafeServerInstanc
   app.use(
     cors({
       origin(origin, callback) {
-        if (isAllowedOrigin(origin)) {
-          callback(null, true);
-        } else {
-          callback(new Error(`CORS engellendi: ${origin}`));
-        }
+        callback(null, isAllowedOrigin(origin));
       },
       credentials: true,
     })
@@ -65,11 +70,7 @@ export function createKafeServer(options?: KafeServerOptions): KafeServerInstanc
   const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
     cors: {
       origin(origin, callback) {
-        if (isAllowedOrigin(origin)) {
-          callback(null, true);
-        } else {
-          callback(new Error(`Socket.io CORS engellendi: ${origin}`));
-        }
+        callback(null, isAllowedOrigin(origin));
       },
       credentials: true,
     },
@@ -93,42 +94,73 @@ export function createKafeServer(options?: KafeServerOptions): KafeServerInstanc
   });
 
   io.on('connection', (socket) => {
+    let rtcWindowStartMs = Date.now();
+    let rtcWindowCount = 0;
+
+    const allowRtcSignal = (): boolean => {
+      const now = Date.now();
+      if (now - rtcWindowStartMs >= 1000) {
+        rtcWindowStartMs = now;
+        rtcWindowCount = 0;
+      }
+      rtcWindowCount += 1;
+      return rtcWindowCount <= 60;
+    };
+
     socket.emit('server:welcome', {
       socketId: socket.id,
       serverTimeMs: Date.now(),
     });
 
     socket.on('ping:check', (ack) => {
-      if (typeof ack === 'function') {
-        ack(Date.now());
-      }
+      safeAck(ack, Date.now());
     });
 
     socket.on('room:create', (payload, ack) => {
       const parsed = roomCreateSchema.safeParse(payload);
       if (!parsed.success) {
-        ack?.({ ok: false, error: parsed.error.issues[0]?.message ?? 'Geçersiz istek.' });
+        safeAck(ack, { ok: false, error: parsed.error.issues[0]?.message ?? 'Geçersiz istek.' });
         return;
       }
 
-      const created = roomManager.createRoom(parsed.data.playerName, socket.id);
-      void socket.join(created.room.roomCode);
+      const prevMembership = roomManager.getMembership(socket.id);
+      if (prevMembership) {
+        void socket.leave(prevMembership.room.roomCode);
+      }
 
-      ack?.({
-        ok: true,
-        roomCode: created.room.roomCode,
-        playerId: created.playerId,
-        reconnectToken: created.reconnectToken,
-        room: created.room.getPublicState(),
-        gameState: created.room.getSanitizedGameStateFor(created.playerId),
-      });
+      try {
+        const created = roomManager.createRoom(parsed.data.playerName, socket.id);
+        void socket.join(created.room.roomCode);
+
+        safeAck(ack, {
+          ok: true,
+          roomCode: created.room.roomCode,
+          playerId: created.playerId,
+          reconnectToken: created.reconnectToken,
+          room: created.room.getPublicState(),
+          gameState: created.room.getSanitizedGameStateFor(created.playerId),
+        });
+      } catch (err) {
+        safeAck(ack, {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Oda oluşturulamadı.',
+        });
+      }
     });
 
     socket.on('room:join', (payload, ack) => {
       const parsed = roomJoinSchema.safeParse(payload);
       if (!parsed.success) {
-        ack?.({ ok: false, error: parsed.error.issues[0]?.message ?? 'Geçersiz oda bilgisi.' });
+        safeAck(ack, {
+          ok: false,
+          error: parsed.error.issues[0]?.message ?? 'Geçersiz oda bilgisi.',
+        });
         return;
+      }
+
+      const prevMembership = roomManager.getMembership(socket.id);
+      if (prevMembership && prevMembership.room.roomCode !== parsed.data.roomCode) {
+        void socket.leave(prevMembership.room.roomCode);
       }
 
       const joined = roomManager.joinRoom(
@@ -139,14 +171,14 @@ export function createKafeServer(options?: KafeServerOptions): KafeServerInstanc
       );
 
       if (!joined.ok) {
-        ack?.({ ok: false, error: joined.error });
+        safeAck(ack, { ok: false, error: joined.error });
         return;
       }
 
       void socket.join(joined.room.roomCode);
       const sanitized = joined.room.getSanitizedGameStateFor(joined.playerId);
 
-      ack?.({
+      safeAck(ack, {
         ok: true,
         roomCode: joined.room.roomCode,
         playerId: joined.playerId,
@@ -169,16 +201,16 @@ export function createKafeServer(options?: KafeServerOptions): KafeServerInstanc
         void socket.leave(membership.room.roomCode);
       }
       roomManager.leaveSocket(socket.id);
-      ack?.({ ok: true });
+      safeAck(ack, { ok: true });
     });
 
     socket.on('room:start_with_bots', (ack) => {
       const membership = roomManager.getMembership(socket.id);
       if (!membership) {
-        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
         return;
       }
-      ack?.(membership.room.startWithBots(membership.playerId));
+      safeAck(ack, membership.room.startWithBots(membership.playerId));
     });
 
     socket.on('world:pose', (payload) => {
@@ -192,62 +224,63 @@ export function createKafeServer(options?: KafeServerOptions): KafeServerInstanc
     socket.on('world:sit', (payload, ack) => {
       const membership = roomManager.getMembership(socket.id);
       if (!membership) {
-        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
         return;
       }
       const parsed = sitSchema.safeParse(payload);
       if (!parsed.success) {
-        ack?.({ ok: false, error: 'Geçersiz koltuk indeksi.' });
+        safeAck(ack, { ok: false, error: 'Geçersiz koltuk indeksi.' });
         return;
       }
-      ack?.(membership.room.sit(membership.playerId, parsed.data.seatIndex));
+      safeAck(ack, membership.room.sit(membership.playerId, parsed.data.seatIndex));
     });
 
     socket.on('world:stand', (ack) => {
       const membership = roomManager.getMembership(socket.id);
       if (!membership) {
-        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
         return;
       }
-      ack?.(membership.room.stand(membership.playerId));
+      safeAck(ack, membership.room.stand(membership.playerId));
     });
 
     socket.on('world:toggle_door', (ack) => {
       const membership = roomManager.getMembership(socket.id);
       if (!membership) {
-        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
         return;
       }
-      ack?.(membership.room.toggleDoor());
+      safeAck(ack, membership.room.toggleDoor(membership.playerId));
     });
 
     // Faz 5: Elde Taşıma, Çay Demleme, İkram & Sosyal Etkileşimler
     socket.on('prop:pickup', (payload, ack) => {
       const membership = roomManager.getMembership(socket.id);
       if (!membership) {
-        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
         return;
       }
       const parsed = propPickupSchema.safeParse(payload);
       if (!parsed.success) {
-        ack?.({ ok: false, error: 'Geçersiz nesne bilgisi.' });
+        safeAck(ack, { ok: false, error: 'Geçersiz nesne bilgisi.' });
         return;
       }
-      ack?.(membership.room.pickupProp(membership.playerId, parsed.data.kind, parsed.data.id));
+      safeAck(ack, membership.room.pickupProp(membership.playerId, parsed.data.kind, parsed.data.id));
     });
 
     socket.on('prop:place', (payload, ack) => {
       const membership = roomManager.getMembership(socket.id);
       if (!membership) {
-        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
         return;
       }
       const parsed = propPlaceSchema.safeParse(payload);
       if (!parsed.success) {
-        ack?.({ ok: false, error: 'Geçersiz yüzey hedefi.' });
+        safeAck(ack, { ok: false, error: 'Geçersiz yüzey hedefi.' });
         return;
       }
-      ack?.(
+      safeAck(
+        ack,
         membership.room.placeProp(
           membership.playerId,
           parsed.data.targetSurface,
@@ -259,125 +292,126 @@ export function createKafeServer(options?: KafeServerOptions): KafeServerInstanc
     socket.on('tea:pour', (payload, ack) => {
       const membership = roomManager.getMembership(socket.id);
       if (!membership) {
-        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
         return;
       }
       const parsed = teaPourSchema.safeParse(payload ?? {});
       if (!parsed.success) {
-        ack?.({ ok: false, error: 'Geçersiz çay doldurma isteği.' });
+        safeAck(ack, { ok: false, error: 'Geçersiz çay doldurma isteği.' });
         return;
       }
-      ack?.(membership.room.pourTea(membership.playerId, parsed.data.glassId));
+      safeAck(ack, membership.room.pourTea(membership.playerId, parsed.data.glassId));
     });
 
     socket.on('tea:sip', (payload, ack) => {
       const membership = roomManager.getMembership(socket.id);
       if (!membership) {
-        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
         return;
       }
       const parsed = teaSipSchema.safeParse(payload ?? {});
       if (!parsed.success) {
-        ack?.({ ok: false, error: 'Geçersiz yudum isteği.' });
+        safeAck(ack, { ok: false, error: 'Geçersiz yudum isteği.' });
         return;
       }
-      ack?.(membership.room.sipTea(membership.playerId, parsed.data.glassId));
+      safeAck(ack, membership.room.sipTea(membership.playerId, parsed.data.glassId));
     });
 
     socket.on('tea:offer', (payload, ack) => {
       const membership = roomManager.getMembership(socket.id);
       if (!membership) {
-        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
         return;
       }
       const parsed = teaOfferSchema.safeParse(payload);
       if (!parsed.success) {
-        ack?.({ ok: false, error: 'Geçersiz ikram hedefi.' });
+        safeAck(ack, { ok: false, error: 'Geçersiz ikram hedefi.' });
         return;
       }
-      ack?.(membership.room.offerTea(membership.playerId, parsed.data.targetPlayerId));
+      safeAck(ack, membership.room.offerTea(membership.playerId, parsed.data.targetPlayerId));
     });
 
     socket.on('social:slap', (payload, ack) => {
       const membership = roomManager.getMembership(socket.id);
       if (!membership) {
-        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
         return;
       }
       const parsed = socialSlapSchema.safeParse(payload);
       if (!parsed.success) {
-        ack?.({ ok: false, error: 'Geçersiz şaplak hedefi.' });
+        safeAck(ack, { ok: false, error: 'Geçersiz şaplak hedefi.' });
         return;
       }
-      ack?.(membership.room.slapPlayer(membership.playerId, parsed.data.targetPlayerId));
+      safeAck(ack, membership.room.slapPlayer(membership.playerId, parsed.data.targetPlayerId));
     });
 
     socket.on('social:wave', (ack) => {
       const membership = roomManager.getMembership(socket.id);
       if (!membership) {
-        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
         return;
       }
-      ack?.(membership.room.wave(membership.playerId));
+      safeAck(ack, membership.room.wave(membership.playerId));
     });
 
     socket.on('social:emote', (payload, ack) => {
       const membership = roomManager.getMembership(socket.id);
       if (!membership) {
-        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
         return;
       }
       const parsed = socialEmoteSchema.safeParse(payload);
       if (!parsed.success) {
-        ack?.({ ok: false, error: 'Geçersiz reaksiyon kodu.' });
+        safeAck(ack, { ok: false, error: 'Geçersiz reaksiyon kodu.' });
         return;
       }
-      ack?.(membership.room.sendQuickEmote(membership.playerId, parsed.data.emoteId));
+      safeAck(ack, membership.room.sendQuickEmote(membership.playerId, parsed.data.emoteId));
     });
 
     socket.on('okey:roll_dice', (ack) => {
       const membership = roomManager.getMembership(socket.id);
       if (!membership) {
-        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
         return;
       }
-      ack?.(membership.room.rollDice(membership.playerId));
+      safeAck(ack, membership.room.rollDice(membership.playerId));
     });
 
     socket.on('okey:action', (payload, ack) => {
       const membership = roomManager.getMembership(socket.id);
       if (!membership) {
-        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
         return;
       }
       const parsed = okeyActionSchema.safeParse(payload);
       if (!parsed.success) {
-        ack?.({ ok: false, error: 'Geçersiz Okey aksiyonu.' });
+        safeAck(ack, { ok: false, error: 'Geçersiz Okey aksiyonu.' });
         return;
       }
-      ack?.(membership.room.handleOkeyAction(membership.playerId, parsed.data as GameAction));
+      safeAck(ack, membership.room.handleOkeyAction(membership.playerId, parsed.data as GameAction));
     });
 
     socket.on('okey:next_round', (ack) => {
       const membership = roomManager.getMembership(socket.id);
       if (!membership) {
-        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
         return;
       }
-      ack?.(membership.room.nextRound(membership.playerId));
+      safeAck(ack, membership.room.nextRound(membership.playerId));
     });
 
     socket.on('okey:new_match', (ack) => {
       const membership = roomManager.getMembership(socket.id);
       if (!membership) {
-        ack?.({ ok: false, error: 'Bir odada değilsiniz.' });
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
         return;
       }
-      ack?.(membership.room.newMatch(membership.playerId));
+      safeAck(ack, membership.room.newMatch(membership.playerId));
     });
 
-    // WebRTC Mesh Sinyalizasyon (yalnızca aynı oda içindeki hedefe yönlendirilir)
+    // WebRTC Mesh Sinyalizasyon (yalnızca aynı oda içindeki hedefe ve hız sınırı altında yönlendirilir)
     socket.on('rtc:offer', (payload) => {
+      if (!allowRtcSignal()) return;
       const membership = roomManager.getMembership(socket.id);
       if (!membership) return;
       const parsed = rtcOfferSchema.safeParse(payload);
@@ -391,6 +425,7 @@ export function createKafeServer(options?: KafeServerOptions): KafeServerInstanc
     });
 
     socket.on('rtc:answer', (payload) => {
+      if (!allowRtcSignal()) return;
       const membership = roomManager.getMembership(socket.id);
       if (!membership) return;
       const parsed = rtcAnswerSchema.safeParse(payload);
@@ -404,6 +439,7 @@ export function createKafeServer(options?: KafeServerOptions): KafeServerInstanc
     });
 
     socket.on('rtc:ice', (payload) => {
+      if (!allowRtcSignal()) return;
       const membership = roomManager.getMembership(socket.id);
       if (!membership) return;
       const parsed = rtcIceSchema.safeParse(payload);

@@ -80,6 +80,7 @@ export function CafeOverlay() {
   const connectionError = useMultiplayerStore((s) => s.connectionError);
 
   const setLocalPlayerName = useMultiplayerStore((s) => s.setLocalPlayerName);
+  const refreshSavedSession = useMultiplayerStore((s) => s.refreshSavedSession);
   const startSoloMode = useMultiplayerStore((s) => s.startSoloMode);
   const createRoom = useMultiplayerStore((s) => s.createRoom);
   const joinRoom = useMultiplayerStore((s) => s.joinRoom);
@@ -110,6 +111,7 @@ export function CafeOverlay() {
 
   useEffect(() => {
     hydrateSettings();
+    refreshSavedSession();
     try {
       const savedName = window.localStorage.getItem(PLAYER_NAME_KEY);
       if (savedName && savedName.trim()) {
@@ -119,7 +121,7 @@ export function CafeOverlay() {
     } catch {
       // ignore storage errors
     }
-  }, [hydrateSettings, setLocalPlayerName]);
+  }, [hydrateSettings, refreshSavedSession, setLocalPlayerName]);
 
   const persistName = useCallback(
     (name: string) => {
@@ -178,19 +180,17 @@ export function CafeOverlay() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.code === 'Escape' || e.key === 'Escape') && !e.repeat) {
-        const st = useCafeStore.getState();
-        if (!st.hasEnteredCafe) {
-          if (
-            e.target instanceof HTMLElement &&
-            (e.target.tagName === 'INPUT' ||
-              e.target.tagName === 'TEXTAREA' ||
-              e.target.tagName === 'SELECT' ||
-              e.target.isContentEditable)
-          ) {
-            return;
-          }
+        if (
+          e.target instanceof HTMLElement &&
+          (e.target.tagName === 'INPUT' ||
+            e.target.tagName === 'TEXTAREA' ||
+            e.target.tagName === 'SELECT' ||
+            e.target.isContentEditable)
+        ) {
           return;
         }
+        const st = useCafeStore.getState();
+        if (!st.hasEnteredCafe) return;
         e.preventDefault();
         st.togglePauseFromEscape();
       }

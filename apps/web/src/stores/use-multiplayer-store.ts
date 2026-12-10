@@ -47,7 +47,12 @@ interface MultiplayerStoreState {
   refreshSavedSession: () => void;
   startSoloMode: (playerName: string) => void;
   createRoom: (playerName: string) => Promise<boolean>;
-  joinRoom: (roomCode: string, playerName: string, reconnectToken?: string) => Promise<boolean>;
+  joinRoom: (
+    roomCode: string,
+    playerName: string,
+    reconnectToken?: string,
+    overrideServerUrl?: string
+  ) => Promise<boolean>;
   reconnectSavedSession: () => Promise<boolean>;
   leaveToMenu: () => void;
 
@@ -64,7 +69,23 @@ interface MultiplayerStoreState {
 
 // Dairesel bağımlılığı önlemek için okey store'u yalnızca runtime'da dinamik import/lazy alırız
 let boundListenersSocket: TypedKafeSocket | null = null;
+let boundOnReconnectAttempt: (() => void) | null = null;
+let boundOnReconnect: (() => void) | null = null;
 let shouldAutoSnapSeatOnJoin = false;
+
+function detachBoundSocketListeners(): void {
+  if (!boundListenersSocket) return;
+  boundListenersSocket.removeAllListeners();
+  if (boundOnReconnectAttempt) {
+    boundListenersSocket.io.off('reconnect_attempt', boundOnReconnectAttempt);
+    boundOnReconnectAttempt = null;
+  }
+  if (boundOnReconnect) {
+    boundListenersSocket.io.off('reconnect', boundOnReconnect);
+    boundOnReconnect = null;
+  }
+  boundListenersSocket = null;
+}
 
 async function syncOkeySnapshot(state: SanitizedGameState, actionLog?: string): Promise<void> {
   const { useOkeyStore } = await import('./use-okey-store');
@@ -87,9 +108,7 @@ function attachSocketListeners(
   set: (partial: Partial<MultiplayerStoreState>) => void
 ): void {
   if (boundListenersSocket === socket) return;
-  if (boundListenersSocket) {
-    boundListenersSocket.removeAllListeners();
-  }
+  detachBoundSocketListeners();
   boundListenersSocket = socket;
 
   socket.on('connect', () => {
@@ -102,13 +121,14 @@ function attachSocketListeners(
     }
   });
 
-  socket.io.on('reconnect_attempt', () => {
+  boundOnReconnectAttempt = () => {
     if (get().playMode === 'multiplayer') {
       set({ connectionStatus: 'reconnecting' });
     }
-  });
+  };
+  socket.io.on('reconnect_attempt', boundOnReconnectAttempt);
 
-  socket.io.on('reconnect', () => {
+  boundOnReconnect = () => {
     const saved = loadRoomSession();
     const { playMode, roomCode } = get();
     if (playMode === 'multiplayer' && saved && saved.roomCode === roomCode) {
@@ -123,11 +143,15 @@ function attachSocketListeners(
           if (ack.ok) {
             shouldAutoSnapSeatOnJoin = true;
             applyJoinAck(ack, set);
+          } else {
+            useCafeStore.getState().showToast(ack.error || 'Oda oturumu sona erdi.');
+            get().leaveToMenu();
           }
         }
       );
     }
-  });
+  };
+  socket.io.on('reconnect', boundOnReconnect);
 
   socket.on('room:state', (room) => {
     const localPlayerId = get().localPlayerId;
@@ -148,7 +172,12 @@ function attachSocketListeners(
 
       const me = room.players.find((p) => p.playerId === localPlayerId);
       if (me) {
-        if (shouldAutoSnapSeatOnJoin && me.isPhysicallySeated && me.seatIndex !== null) {
+        if (
+          me.isPhysicallySeated &&
+          me.seatIndex !== null &&
+          (shouldAutoSnapSeatOnJoin ||
+            (cafe.posture === 'STANDING' && cafe.activeSeatIndex === null))
+        ) {
           shouldAutoSnapSeatOnJoin = false;
           if (cafe.posture !== 'SEATED' || cafe.activeSeatIndex !== me.seatIndex) {
             cafe.startSitTransition(me.seatIndex);
@@ -272,7 +301,7 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
   localPlayerName: 'Misafir',
   room: null,
   turnDeadlineMs: null,
-  savedSession: typeof window !== 'undefined' ? loadRoomSession() : null,
+  savedSession: null,
   isBusy: false,
 
   setLocalPlayerName: (localPlayerName) => set({ localPlayerName }),
@@ -285,8 +314,8 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
     soundManager.stopAmbience();
     useSocialStore.getState().resetSocialState();
     clearRemotePoses();
+    detachBoundSocketListeners();
     disconnectActiveSocket();
-    boundListenersSocket = null;
 
     set({
       playMode: 'solo',
@@ -333,17 +362,12 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
     clearRemotePoses();
 
     return new Promise<boolean>((resolve) => {
-      const timeout = setTimeout(() => {
-        set({
-          isBusy: false,
-          connectionStatus: 'error',
-          connectionError: 'Sunucuya bağlanılamadı (zaman aşımı).',
-        });
-        resolve(false);
-      }, 6500);
-
+      let settled = false;
       const sendCreate = () => {
+        if (settled) return;
         socket.emit('room:create', { playerName: cleanName }, (ack) => {
+          if (settled) return;
+          settled = true;
           clearTimeout(timeout);
           if (!ack.ok) {
             set({ isBusy: false, connectionStatus: 'error', connectionError: ack.error });
@@ -356,6 +380,18 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
         });
       };
 
+      const timeout = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        socket.off('connect', sendCreate);
+        set({
+          isBusy: false,
+          connectionStatus: 'error',
+          connectionError: 'Sunucuya bağlanılamadı (zaman aşımı).',
+        });
+        resolve(false);
+      }, 6500);
+
       if (socket.connected) {
         sendCreate();
       } else {
@@ -364,7 +400,7 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
     });
   },
 
-  joinRoom: async (roomCodeInput, playerName, reconnectToken) => {
+  joinRoom: async (roomCodeInput, playerName, reconnectToken, overrideServerUrl) => {
     const cleanCode = roomCodeInput.trim().toUpperCase();
     const cleanName = playerName.trim() || 'Misafir';
     if (cleanCode.length !== 6) {
@@ -373,7 +409,8 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
     }
 
     const resolved = resolveServerConfig();
-    if (!resolved.url) {
+    const targetUrl = overrideServerUrl?.trim() || resolved.url;
+    if (!targetUrl) {
       set({
         connectionStatus: 'error',
         connectionError: 'Sunucu adresi yapılandırılmamış.',
@@ -382,7 +419,7 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
     }
 
     set({ isBusy: true, connectionStatus: 'connecting', connectionError: null });
-    const socket = getOrCreateSocket(resolved.url);
+    const socket = getOrCreateSocket(targetUrl);
     if (!socket) {
       set({ isBusy: false, connectionStatus: 'error', connectionError: 'Soket başlatılamadı.' });
       return false;
@@ -397,16 +434,9 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
       reconnectToken ?? (stored && stored.roomCode === cleanCode ? stored.reconnectToken : undefined);
 
     return new Promise<boolean>((resolve) => {
-      const timeout = setTimeout(() => {
-        set({
-          isBusy: false,
-          connectionStatus: 'error',
-          connectionError: 'Sunucuya bağlanılamadı (zaman aşımı).',
-        });
-        resolve(false);
-      }, 6500);
-
+      let settled = false;
       const sendJoin = () => {
+        if (settled) return;
         socket.emit(
           'room:join',
           {
@@ -415,6 +445,8 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
             reconnectToken: effectiveToken,
           },
           (ack) => {
+            if (settled) return;
+            settled = true;
             clearTimeout(timeout);
             if (!ack.ok) {
               set({ isBusy: false, connectionStatus: 'error', connectionError: ack.error });
@@ -428,6 +460,18 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
         );
       };
 
+      const timeout = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        socket.off('connect', sendJoin);
+        set({
+          isBusy: false,
+          connectionStatus: 'error',
+          connectionError: 'Sunucuya bağlanılamadı (zaman aşımı).',
+        });
+        resolve(false);
+      }, 6500);
+
       if (socket.connected) {
         sendJoin();
       } else {
@@ -439,7 +483,7 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
   reconnectSavedSession: async () => {
     const saved = loadRoomSession();
     if (!saved) return false;
-    return get().joinRoom(saved.roomCode, saved.playerName, saved.reconnectToken);
+    return get().joinRoom(saved.roomCode, saved.playerName, saved.reconnectToken, saved.serverUrl);
   },
 
   leaveToMenu: () => {
@@ -453,8 +497,8 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
     useSocialStore.getState().resetSocialState();
     clearRemotePoses();
     clearRoomSession();
+    detachBoundSocketListeners();
     disconnectActiveSocket();
-    boundListenersSocket = null;
 
     set({
       playMode: 'menu',

@@ -36,6 +36,8 @@ class SpatialVoiceManager {
 
   private audioCtx: AudioContext | null = null;
   private localStream: MediaStream | null = null;
+  private pendingStreamPromise: Promise<MediaStream | null> | null = null;
+  private sessionGeneration = 0;
   private analyser: AnalyserNode | null = null;
   private analyserData: Uint8Array<ArrayBuffer> | null = null;
   private vadTimer: ReturnType<typeof setInterval> | null = null;
@@ -190,6 +192,8 @@ class SpatialVoiceManager {
   }
 
   public teardown(): void {
+    this.sessionGeneration += 1;
+    this.pendingStreamPromise = null;
     if (this.vadTimer) {
       clearInterval(this.vadTimer);
       this.vadTimer = null;
@@ -224,37 +228,57 @@ class SpatialVoiceManager {
 
   private async ensureLocalAudioStream(): Promise<MediaStream | null> {
     if (this.localStream) return this.localStream;
+    if (this.pendingStreamPromise) return this.pendingStreamPromise;
+
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       useVoiceStore.getState().setMicPermission('unavailable');
-      return null;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-        video: false,
-      });
-
-      this.localStream = stream;
-      useVoiceStore.getState().setMicPermission('granted');
-      this.setupLocalVad(stream);
-
-      // Mevcut tüm Mesh bağlantılarına mikrofon izini ekle
-      for (const entry of this.peers.values()) {
-        this.attachLocalTracksToPeer(entry);
-      }
-
-      return stream;
-    } catch {
-      useVoiceStore.getState().setMicPermission('denied');
       useVoiceStore.getState().setMicEnabled(false);
       useVoiceStore.getState().setPttActive(false);
       return null;
     }
+
+    const gen = this.sessionGeneration;
+    this.pendingStreamPromise = (async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
+        });
+
+        // İzin beklenirken odadan çıkıldıysa (teardown) mikrofonu hemen kapat
+        if (gen !== this.sessionGeneration) {
+          for (const track of stream.getTracks()) {
+            track.stop();
+          }
+          return null;
+        }
+
+        this.localStream = stream;
+        useVoiceStore.getState().setMicPermission('granted');
+        this.setupLocalVad(stream);
+
+        for (const entry of this.peers.values()) {
+          this.attachLocalTracksToPeer(entry);
+        }
+
+        return stream;
+      } catch {
+        if (gen === this.sessionGeneration) {
+          useVoiceStore.getState().setMicPermission('denied');
+          useVoiceStore.getState().setMicEnabled(false);
+          useVoiceStore.getState().setPttActive(false);
+        }
+        return null;
+      } finally {
+        this.pendingStreamPromise = null;
+      }
+    })();
+
+    return this.pendingStreamPromise;
   }
 
   private setupLocalVad(stream: MediaStream): void {
@@ -358,16 +382,16 @@ class SpatialVoiceManager {
     };
 
     pc.onnegotiationneeded = () => {
-      void this.negotiateOffer(entry);
+      if ((this.localPlayerId ?? '') > peerId || entry.remoteDescriptionSet) {
+        void this.negotiateOffer(entry);
+      }
     };
 
-    // Her zaman ses alabilmek için recvonly/sendrecv transceiver ekle
-    pc.addTransceiver('audio', { direction: 'sendrecv' });
-    this.attachLocalTracksToPeer(entry);
-
-    // Bağlantı başlatma sırası: sözlükçe küçük ID veya daha yeni katılan taraftan birisi offer başlatır
-    if (this.localPlayerId && this.localPlayerId > peerId) {
-      void this.negotiateOffer(entry);
+    // Yalnızca yüksek playerId'li eş başlangıç transceiver + offer açar (glare ve çift offer önlenir)
+    if (this.localStream) {
+      this.attachLocalTracksToPeer(entry);
+    } else if (this.localPlayerId && this.localPlayerId > peerId) {
+      pc.addTransceiver('audio', { direction: 'sendrecv' });
     }
 
     return entry;
@@ -391,7 +415,7 @@ class SpatialVoiceManager {
   }
 
   private async negotiateOffer(entry: PeerAudioEntry): Promise<void> {
-    if (!this.socket || entry.pc.signalingState === 'closed') return;
+    if (!this.socket || entry.makingOffer || entry.pc.signalingState === 'closed') return;
     try {
       entry.makingOffer = true;
       await entry.pc.setLocalDescription();
@@ -534,7 +558,7 @@ class SpatialVoiceManager {
     candidate: RtcIceCandidatePayload;
   }) => {
     const entry = this.peers.get(payload.fromPlayerId);
-    if (!entry) return;
+    if (!entry || entry.ignoreOffer) return;
     if (!entry.remoteDescriptionSet) {
       entry.pendingIce.push(payload.candidate);
       return;

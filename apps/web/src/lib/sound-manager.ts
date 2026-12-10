@@ -42,6 +42,7 @@ class CafeSoundManager {
 
   private assetUrls = new Map<SoundAssetId, string>();
   private decodedBuffers = new Map<SoundAssetId, AudioBuffer>();
+  private loadingUrls = new Set<string>();
   private failedUrls = new Set<string>();
 
   private stoveLoop: LoopingSourceHandle | null = null;
@@ -255,7 +256,7 @@ class CafeSoundManager {
   ): void {
     if (this.muted) return;
     const ctx = this.unlock();
-    if (!ctx || !this.masterGain) return;
+    if (!ctx || !this.masterGain || ctx.state !== 'running') return;
 
     const customUrl = this.assetUrls.get(id);
     if (customUrl && !this.failedUrls.has(customUrl)) {
@@ -312,7 +313,8 @@ class CafeSoundManager {
   }
 
   private async preloadAsset(id: SoundAssetId, url: string): Promise<void> {
-    if (!this.ctx || this.failedUrls.has(url)) return;
+    if (!this.ctx || this.failedUrls.has(url) || this.loadingUrls.has(url)) return;
+    this.loadingUrls.add(url);
     try {
       const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -321,6 +323,8 @@ class CafeSoundManager {
       this.decodedBuffers.set(id, decoded);
     } catch {
       this.failedUrls.add(url);
+    } finally {
+      this.loadingUrls.delete(url);
     }
   }
 
@@ -334,6 +338,10 @@ class CafeSoundManager {
     src.buffer = buffer;
     const out = this.createOutputNode(ctx, worldPosition, volume);
     src.connect(out);
+    src.onended = () => {
+      src.disconnect();
+      out.disconnect();
+    };
     src.start();
   }
 
@@ -489,6 +497,12 @@ class CafeSoundManager {
     filter.connect(env);
     env.connect(panner);
     panner.connect(this.ambientGain ?? this.masterGain!);
+    src.onended = () => {
+      src.disconnect();
+      filter.disconnect();
+      env.disconnect();
+      panner.disconnect();
+    };
 
     src.start(now, Math.random() * 1.4, 0.07);
   }

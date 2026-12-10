@@ -1,7 +1,7 @@
-import { getLeftSeat, isTrueOkey, resolveEffectiveTile } from './deck';
-import { sortByPairs, sortByRuns } from './sorter';
-import type { GameAction, GameState, PlayerSeatIndex, Tile, TileSpec } from './types';
-import { isTilePlayableOnTable, validateLayoffTile, validateStealOkey } from './validator';
+import { getLeftSeat, isTrueOkey, resolveEffectiveTile } from './deck.js';
+import { sortByPairs, sortByRuns } from './sorter.js';
+import type { GameAction, GameState, PlayerSeatIndex, Tile, TileSpec } from './types.js';
+import { isTilePlayableOnTable, validateLayoffTile, validateStealOkey } from './validator.js';
 
 export type BotMode = 'FULL_BOT' | 'SAFE_FALLBACK';
 
@@ -68,9 +68,14 @@ function findLayoffOpportunity(
   if (player.openedType === null) return null;
   if (player.openedType === 'pairs' && !state.config.pairOpenerCanLayoff) return null;
 
-  const tiles = restrictToTileId
+  const rawTiles = restrictToTileId
     ? player.hand.filter((t) => t.id === restrictToTileId)
     : player.hand;
+
+  // 2 taş kaldığında Gerçek Okey'i son atış (OKEY_FINISH) için saklamak adına önce normal taşları dene
+  const tiles = [...rawTiles].sort(
+    (a, b) => Number(isTrueOkey(a, okeySpec)) - Number(isTrueOkey(b, okeySpec))
+  );
 
   for (const tile of tiles) {
     // Gerçek Okey'i sadece el 1-2 taşa indiyse veya zorunluysa işle
@@ -106,9 +111,14 @@ function findStealOkeyOpportunity(
   if (player.openedType === null) return null;
   if (player.openedType === 'pairs' && !state.config.pairOpenerCanLayoff) return null;
 
-  const tiles = restrictToTileId
+  const rawTiles = restrictToTileId
     ? player.hand.filter((t) => t.id === restrictToTileId)
     : player.hand;
+
+  // 2 taş kaldığında Gerçek Okey'i son atış (OKEY_FINISH) için saklamak adına önce normal taşları dene
+  const tiles = [...rawTiles].sort(
+    (a, b) => Number(isTrueOkey(a, okeySpec)) - Number(isTrueOkey(b, okeySpec))
+  );
 
   for (const tile of tiles) {
     for (const meld of state.tableMelds) {
@@ -216,10 +226,11 @@ export function decideBotAction(
     return { type: 'DRAW_FROM_DECK', seat };
   }
 
-  // 2) Gösterge bonusu kontrolü (ilk turda)
+  // 2) Gösterge bonusu kontrolü (ilk turda, yandan taş almadan)
   if (
     state.config.enableIndicatorBonus &&
     turn.turnNumber <= 4 &&
+    turn.drewFrom !== 'discard' &&
     !player.indicatorDeclared &&
     state.indicatorTile &&
     player.hand.some(

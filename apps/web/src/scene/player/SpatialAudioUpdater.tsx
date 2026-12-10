@@ -45,6 +45,9 @@ export function SpatialAudioUpdater() {
     const unlockAudio = () => {
       soundManager.unlock();
       soundManager.startAmbience();
+      if (useMultiplayerStore.getState().playMode === 'multiplayer') {
+        spatialVoiceManager.ensureAudioContextResumed();
+      }
     };
     window.addEventListener('pointerdown', unlockAudio, { passive: true });
     window.addEventListener('keydown', unlockAudio, { passive: true });
@@ -117,7 +120,7 @@ export function SpatialAudioUpdater() {
       const mp = useMultiplayerStore.getState();
       const social = useSocialStore.getState();
 
-      if (!cafe.hasEnteredCafe || cafe.isPaused) return;
+      if (!cafe.hasEnteredCafe || cafe.isPaused || cafe.scorepadOpen) return;
 
       // WebRTC sesli sohbet (sadece multiplayer)
       if (mp.playMode === 'multiplayer') {

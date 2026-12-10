@@ -140,6 +140,7 @@ export function getBrewStatusLabel(status: TeapotBrewStatus, progress: number): 
 let feedSeq = 0;
 let bubbleSeq = 0;
 let slapFlashTimer: ReturnType<typeof setTimeout> | null = null;
+let pourClearTimer: ReturnType<typeof setTimeout> | null = null;
 
 interface SocialStoreState {
   props: WorldPropsState;
@@ -281,7 +282,15 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
     slapCooldownUntilMs: 0,
     soundMuted: false,
 
-    resetSocialState: () =>
+    resetSocialState: () => {
+      if (slapFlashTimer) {
+        clearTimeout(slapFlashTimer);
+        slapFlashTimer = null;
+      }
+      if (pourClearTimer) {
+        clearTimeout(pourClearTimer);
+        pourClearTimer = null;
+      }
       set({
         props: createInitialClientProps(),
         localHeldItem: null,
@@ -290,7 +299,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         activePour: null,
         slapFlashActive: false,
         slapCooldownUntilMs: 0,
-      }),
+      });
+    },
 
     setSoundMuted: (muted) => {
       soundManager.setMuted(muted);
@@ -322,14 +332,22 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         triggerPourPulse();
       }
       const now = Date.now();
+      const endsAtMs = now + payload.durationMs;
       set({
         activePour: {
           glassId: payload.glassId,
           position: payload.position,
           startedAtMs: now,
-          endsAtMs: now + payload.durationMs,
+          endsAtMs,
         },
       });
+      if (pourClearTimer) clearTimeout(pourClearTimer);
+      pourClearTimer = setTimeout(() => {
+        pourClearTimer = null;
+        if (get().activePour?.endsAtMs === endsAtMs) {
+          set({ activePour: null });
+        }
+      }, payload.durationMs + 50);
     },
 
     handleServerTeaSipped: (payload, localPlayerId) => {
@@ -648,15 +666,23 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
 
       soundManager.play('tea_pour', pourPos, 0.95);
       triggerPourPulse();
+      const endsAtMs = now + SOCIAL_CONSTANTS.pourDurationMs;
       set({
         props: next,
         activePour: {
           glassId: targetGlass.id,
           position: pourPos,
           startedAtMs: now,
-          endsAtMs: now + SOCIAL_CONSTANTS.pourDurationMs,
+          endsAtMs,
         },
       });
+      if (pourClearTimer) clearTimeout(pourClearTimer);
+      pourClearTimer = setTimeout(() => {
+        pourClearTimer = null;
+        if (get().activePour?.endsAtMs === endsAtMs) {
+          set({ activePour: null });
+        }
+      }, SOCIAL_CONSTANTS.pourDurationMs + 50);
     },
 
     sipTea: (playMode, glassId) => {

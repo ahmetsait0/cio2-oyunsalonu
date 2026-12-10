@@ -19,6 +19,9 @@ import { InteractableRaycaster } from '@/interaction/InteractableRaycaster';
 import { useCafeStore } from '@/stores/use-cafe-store';
 import { GRAPHICS_PRESETS, useSettingsStore } from '@/stores/use-settings-store';
 
+let activeSceneMountCount = 0;
+let pendingGlobalDisposeTimer: ReturnType<typeof setTimeout> | null = null;
+
 function disposeMaterialWithMaps(mat: THREE.Material): void {
   const std = mat as THREE.MeshStandardMaterial;
   std.map?.dispose();
@@ -63,27 +66,41 @@ function SceneResourceManager() {
   });
 
   useEffect(() => {
-    return () => {
-      scene.traverse((obj) => {
-        const mesh = obj as THREE.Mesh;
-        if (mesh.geometry) {
-          mesh.geometry.dispose();
-        }
-        if (mesh.material) {
-          if (Array.isArray(mesh.material)) {
-            for (const m of mesh.material) {
-              disposeMaterialWithMaps(m);
-            }
-          } else {
-            disposeMaterialWithMaps(mesh.material);
-          }
-        }
-      });
+    activeSceneMountCount += 1;
+    if (pendingGlobalDisposeTimer) {
+      clearTimeout(pendingGlobalDisposeTimer);
+      pendingGlobalDisposeTimer = null;
+    }
 
-      disposeCachedTextures();
-      disposeTileResources();
-      disposeTeaStationGeometries();
-      gl.renderLists.dispose();
+    return () => {
+      activeSceneMountCount = Math.max(0, activeSceneMountCount - 1);
+      // React StrictMode (dev) çift mount döngüsünde canlı GPU kaynaklarını erken yok etme;
+      // yalnızca sahne gerçekten unmount edildiğinde (remount olmadığında) belleği temizle.
+      pendingGlobalDisposeTimer = setTimeout(() => {
+        pendingGlobalDisposeTimer = null;
+        if (activeSceneMountCount > 0) return;
+
+        scene.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (mesh.geometry) {
+            mesh.geometry.dispose();
+          }
+          if (mesh.material) {
+            if (Array.isArray(mesh.material)) {
+              for (const m of mesh.material) {
+                disposeMaterialWithMaps(m);
+              }
+            } else {
+              disposeMaterialWithMaps(mesh.material);
+            }
+          }
+        });
+
+        disposeCachedTextures();
+        disposeTileResources();
+        disposeTeaStationGeometries();
+        gl.renderLists.dispose();
+      }, 150);
     };
   }, [gl, scene]);
 

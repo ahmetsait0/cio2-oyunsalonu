@@ -44,6 +44,7 @@ export interface GameRoomTimingOptions {
   brewDurationMs?: number;
   brewTickMs?: number;
   slapCooldownMs?: number;
+  emptyRoomTtlMs?: number;
 }
 
 interface RoomPlayerRecord {
@@ -52,6 +53,7 @@ interface RoomPlayerRecord {
   socketId: string | null;
   displayName: string;
   connected: boolean;
+  leftPermanently: boolean;
   seatIndex: PlayerSeatIndex | null;
   isPhysicallySeated: boolean;
   posture: PlayerPosture;
@@ -64,6 +66,9 @@ interface RoomPlayerRecord {
   avatarStyleIndex: number;
   heldItem: HeldItemRef | null;
   lastSlapAtMs: number;
+  lastWaveAtMs: number;
+  lastEmoteAtMs: number;
+  lastDoorAtMs: number;
   poseDirty: boolean;
 }
 
@@ -140,7 +145,7 @@ function computeBrewStatus(
   temperature: number
 ): TeapotBrewStatus {
   if (brewProgress >= 100 && waterLevel >= 15) return 'brewed';
-  if ((location === 'stove' && waterLevel >= 15) || temperature >= 40 || brewProgress > 0) {
+  if ((location === 'stove' && waterLevel >= 15) || temperature >= 40) {
     return 'heating';
   }
   return 'cold';
@@ -234,6 +239,7 @@ export class GameRoom {
       brewDurationMs: timing?.brewDurationMs ?? SOCIAL_CONSTANTS.brewDurationMs,
       brewTickMs: timing?.brewTickMs ?? 1000,
       slapCooldownMs: timing?.slapCooldownMs ?? SOCIAL_CONSTANTS.slapCooldownMs,
+      emptyRoomTtlMs: timing?.emptyRoomTtlMs ?? 90_000,
     };
 
     const hostRecord = this.createHumanRecord(hostName, hostSocketId);
@@ -259,6 +265,7 @@ export class GameRoom {
       socketId,
       displayName: displayName.trim(),
       connected: true,
+      leftPermanently: false,
       seatIndex: null,
       isPhysicallySeated: false,
       posture: 'STANDING',
@@ -271,6 +278,9 @@ export class GameRoom {
       avatarStyleIndex: idx % 4,
       heldItem: null,
       lastSlapAtMs: 0,
+      lastWaveAtMs: 0,
+      lastEmoteAtMs: 0,
+      lastDoorAtMs: 0,
       poseDirty: true,
     };
   }
@@ -346,40 +356,69 @@ export class GameRoom {
     return false;
   }
 
+  public isCleanableImmediatelyWhenEmpty(): boolean {
+    return (
+      this.gameState === null ||
+      this.gameState.phase === 'LOBBY' ||
+      this.gameState.phase === 'MATCH_END'
+    );
+  }
+
   public joinOrReconnect(
     playerName: string,
     socketId: string,
     reconnectToken?: string
   ):
-    | { ok: true; player: RoomPlayerRecord; reconnected: boolean }
+    | { ok: true; player: RoomPlayerRecord; reconnected: boolean; previousSocketId: string | null }
     | { ok: false; error: string } {
-    // 1) reconnectToken ile doğrudan eşleşme
+    // 1) Yalnızca gizli reconnectToken ile güvenli koltuk/oturum devralma
     if (reconnectToken) {
       for (const existing of this.players.values()) {
         if (existing.reconnectToken === reconnectToken) {
+          const previousSocketId = existing.socketId;
           existing.socketId = socketId;
           existing.connected = true;
+          existing.leftPermanently = false;
           existing.displayName = playerName.trim() || existing.displayName;
           existing.poseDirty = true;
+
+          // Aktif maçtaki görünen adı ve sıra süresini geri yükle
+          if (this.gameState && existing.seatIndex !== null) {
+            const seatIdx = existing.seatIndex;
+            const updatedPlayers = [
+              this.gameState.players[0],
+              this.gameState.players[1],
+              this.gameState.players[2],
+              this.gameState.players[3],
+            ] as [
+              (typeof this.gameState.players)[0],
+              (typeof this.gameState.players)[1],
+              (typeof this.gameState.players)[2],
+              (typeof this.gameState.players)[3],
+            ];
+            updatedPlayers[seatIdx] = {
+              ...updatedPlayers[seatIdx],
+              displayName: existing.displayName,
+            };
+            this.gameState = {
+              ...this.gameState,
+              players: updatedPlayers,
+            };
+            if (
+              this.gameState.phase === 'PLAYING' &&
+              this.gameState.turn?.activeSeat === seatIdx
+            ) {
+              this.scheduleTurnOrBot();
+            }
+          }
+
           this.broadcastRoomState();
-          return { ok: true, player: existing, reconnected: true };
+          return { ok: true, player: existing, reconnected: true, previousSocketId };
         }
       }
     }
 
-    // 2) Bağlantısı kopmuş aynı isimli oyuncuya geri bağlanma (oda koduyla dönme)
-    const normalizedName = playerName.trim().toLowerCase();
-    for (const existing of this.players.values()) {
-      if (!existing.connected && existing.displayName.trim().toLowerCase() === normalizedName) {
-        existing.socketId = socketId;
-        existing.connected = true;
-        existing.poseDirty = true;
-        this.broadcastRoomState();
-        return { ok: true, player: existing, reconnected: true };
-      }
-    }
-
-    // 3) Yeni oyuncu girişi (en fazla 4 insan)
+    // 2) Yeni oyuncu girişi (en fazla 4 insan)
     if (this.players.size >= 4) {
       return { ok: false, error: 'Oda dolu (en fazla 4 oyuncu katılabilir).' };
     }
@@ -390,7 +429,7 @@ export class GameRoom {
     const created = this.createHumanRecord(playerName, socketId);
     this.players.set(created.playerId, created);
     this.broadcastRoomState();
-    return { ok: true, player: created, reconnected: false };
+    return { ok: true, player: created, reconnected: false, previousSocketId: null };
   }
 
   public handleDisconnect(playerId: string): void {
@@ -444,13 +483,25 @@ export class GameRoom {
       this.seatOwners[player.seatIndex] = null;
     }
 
-    if (!this.gameState) {
+    if (!this.gameState || this.gameState.phase === 'MATCH_END') {
+      if (player.seatIndex !== null) {
+        this.seatOwners[player.seatIndex] = null;
+      }
       this.players.delete(playerId);
     } else {
-      // Aktif oyunda ayrılan koltuk bağlantısız kalır (timeout sonrası otomatik bot devralır)
+      // Aktif oyunda ayrılan koltuk bağlantısız kalır (kısa timeout ile otomatik hamle yapılır; yeni maçta temizlenir)
       player.connected = false;
+      player.leftPermanently = true;
       player.socketId = null;
       player.speaking = false;
+
+      if (
+        this.gameState.phase === 'PLAYING' &&
+        this.gameState.turn !== null &&
+        player.seatIndex === this.gameState.turn.activeSeat
+      ) {
+        this.scheduleTurnOrBot();
+      }
     }
 
     if (playerId === this.hostPlayerId) {
@@ -469,14 +520,27 @@ export class GameRoom {
     const player = this.players.get(playerId);
     if (!player) return;
 
-    player.position = [
-      clamp(pose.position[0], -5.85, 5.85),
-      clamp(pose.position[1], 0, 3.4),
-      clamp(pose.position[2], -4.85, 7.2),
-    ];
     player.yaw = pose.yaw;
     player.pitch = clamp(pose.pitch, -1.45, 1.45);
-    player.actionState = player.isPhysicallySeated ? 'sitting' : pose.actionState;
+
+    if (player.isPhysicallySeated && player.seatIndex !== null) {
+      // Oturan oyuncu pozisyon ışınlayamaz; koltuk koordinatına kilitli kalır
+      const spec = OKEY_SEATS[player.seatIndex]!;
+      player.position = [spec.chairPosition[0], 0.5, spec.chairPosition[2]];
+      player.actionState = 'sitting';
+    } else {
+      player.position = [
+        clamp(pose.position[0], -5.85, 5.85),
+        clamp(pose.position[1], 0, 3.4),
+        clamp(pose.position[2], -4.85, 5.2),
+      ];
+      player.actionState =
+        pose.actionState === 'sitting'
+          ? player.heldItem
+            ? 'holding_item'
+            : 'idle'
+          : pose.actionState;
+    }
     player.poseDirty = true;
   }
 
@@ -534,7 +598,7 @@ export class GameRoom {
 
     player.isPhysicallySeated = false;
     player.posture = 'STANDING';
-    player.actionState = 'idle';
+    player.actionState = player.heldItem ? 'holding_item' : 'idle';
 
     if (prevSeat !== null) {
       const spec = OKEY_SEATS[prevSeat]!;
@@ -553,7 +617,17 @@ export class GameRoom {
     return { ok: true };
   }
 
-  public toggleDoor(): BasicAck {
+  public toggleDoor(requesterId?: string): BasicAck {
+    if (requesterId) {
+      const player = this.players.get(requesterId);
+      if (player) {
+        const now = Date.now();
+        if (now - player.lastDoorAtMs < 250) {
+          return { ok: false, error: 'Kapıyı biraz yavaş açıp kapatın.' };
+        }
+        player.lastDoorAtMs = now;
+      }
+    }
     this.doorOpen = !this.doorOpen;
     this.broadcastRoomState();
     return { ok: true };
@@ -891,6 +965,9 @@ export class GameRoom {
     if (teapot.waterLevel < 15) {
       return { ok: false, error: 'Çaydanlıkta su bitti — tezgâha bırakıp tazeleyin.' };
     }
+    if (teapot.pouringUntilMs !== null && Date.now() < teapot.pouringUntilMs) {
+      return { ok: false, error: 'Şu an zaten çay dolduruluyor.' };
+    }
 
     let targetGlass: TeaCupState | undefined;
 
@@ -907,7 +984,7 @@ export class GameRoom {
     } else if (player.heldItem?.kind === 'teapot') {
       // Akış B: Oyuncu elinde demlenmiş çaydanlıkla masa/tezgâhtaki bardağa dolduruyor
       targetGlass = glassId
-        ? this.props.glasses.find((g) => g.id === glassId)
+        ? this.props.glasses.find((g) => g.id === glassId && g.location !== 'held')
         : this.props.glasses.find(
             (g) => g.location !== 'held' && g.fillLevel < 0.99 && distXZ(player.position, this.getGlassWorldPosition(g)) <= 3.2
           );
@@ -930,7 +1007,7 @@ export class GameRoom {
     }
 
     targetGlass.fillLevel = 1;
-    targetGlass.temperature = Math.max(84, teapot.temperature - 5);
+    targetGlass.temperature = Math.max(45, teapot.temperature - 5);
     teapot.waterLevel = Math.max(0, teapot.waterLevel - 20);
     teapot.pouringUntilMs = Date.now() + SOCIAL_CONSTANTS.pourDurationMs;
 
@@ -1107,13 +1184,19 @@ export class GameRoom {
     const player = this.players.get(playerId);
     if (!player) return { ok: false, error: 'Oyuncu odada değil.' };
 
+    const now = Date.now();
+    if (now - player.lastWaveAtMs < 500) {
+      return { ok: false, error: 'Biraz yavaş ol!' };
+    }
+    player.lastWaveAtMs = now;
+
     this.io.to(this.roomCode).emit('social:emoted', {
       playerId: player.playerId,
       displayName: player.displayName,
       kind: 'wave',
       text: 'Selamünaleyküm! 👋',
       position: [player.position[0], player.position[1] + 1.5, player.position[2]],
-      timestampMs: Date.now(),
+      timestampMs: now,
     });
     return { ok: true };
   }
@@ -1121,6 +1204,12 @@ export class GameRoom {
   public sendQuickEmote(playerId: string, emoteId: QuickEmoteId): BasicAck {
     const player = this.players.get(playerId);
     if (!player) return { ok: false, error: 'Oyuncu odada değil.' };
+
+    const now = Date.now();
+    if (now - player.lastEmoteAtMs < 500) {
+      return { ok: false, error: 'Biraz yavaş ol!' };
+    }
+    player.lastEmoteAtMs = now;
 
     const text = SOCIAL_CONSTANTS.quickEmotes[emoteId];
     if (!text) return { ok: false, error: 'Geçersiz reaksiyon.' };
@@ -1132,7 +1221,7 @@ export class GameRoom {
       emoteId,
       text,
       position: [player.position[0], player.position[1] + 1.5, player.position[2]],
-      timestampMs: Date.now(),
+      timestampMs: now,
     });
     return { ok: true };
   }
@@ -1238,6 +1327,16 @@ export class GameRoom {
   private startMatchInternal(): void {
     this.clearGameTimers();
 
+    // Önceki maçtan kalıcı olarak ayrılmış hayalet oyuncuları ve koltuklarını temizle
+    for (const [pid, rec] of this.players.entries()) {
+      if (rec.leftPermanently && !rec.connected) {
+        if (rec.seatIndex !== null && this.seatOwners[rec.seatIndex] === pid) {
+          this.seatOwners[rec.seatIndex] = null;
+        }
+        this.players.delete(pid);
+      }
+    }
+
     let botIdx = 0;
     const seeds = ([0, 1, 2, 3] as PlayerSeatIndex[]).map((seat): PlayerSeatSeed => {
       const ownerId = this.seatOwners[seat];
@@ -1298,16 +1397,31 @@ export class GameRoom {
     const d2 = crypto.randomInt(1, 7);
     this.diceRolling = true;
     this.diceNonce += 1;
+    const expectedNonce = this.diceNonce;
+    const expectedRound = this.gameState.roundIndex;
+
+    if (this.diceTimer) {
+      clearTimeout(this.diceTimer);
+      this.diceTimer = null;
+    }
 
     this.io.to(this.roomCode).emit('okey:dice_rolled', {
       dice: [d1, d2],
       rolledByName: player.displayName,
-      nonce: this.diceNonce,
+      nonce: expectedNonce,
     });
 
     this.diceTimer = setTimeout(() => {
       this.diceTimer = null;
-      if (this.destroyed || !this.gameState || this.gameState.phase !== 'ROLLING_DICE') return;
+      if (
+        this.destroyed ||
+        !this.gameState ||
+        this.gameState.phase !== 'ROLLING_DICE' ||
+        this.diceNonce !== expectedNonce ||
+        this.gameState.roundIndex !== expectedRound
+      ) {
+        return;
+      }
       this.finalizeDiceRoll(d1, d2);
     }, this.timing.diceSettleMs);
 
@@ -1359,15 +1473,27 @@ export class GameRoom {
       return { ok: false, error: 'Başka bir oyuncunun koltuğu adına hamle yapamazsınız.' };
     }
 
-    const res = applyAction(this.gameState, action);
+    const serverAction: GameAction =
+      action.type === 'DISCARD_TILE' ? { ...action, nowMs: Date.now() } : action;
+
+    const res = applyAction(this.gameState, serverAction);
     if (!res.ok) {
       return { ok: false, error: res.message };
     }
 
     this.gameState = res.state;
     this.lastActionLog = formatEventLog(res.events, res.state) ?? this.lastActionLog;
+    this.emitPenaltyNotices(res.events);
 
-    for (const ev of res.events) {
+    this.scheduleTurnOrBot();
+    this.broadcastRoomState();
+    this.broadcastSanitizedOkeySnapshots();
+    return { ok: true };
+  }
+
+  private emitPenaltyNotices(events: readonly DomainEvent[]): void {
+    if (!this.gameState) return;
+    for (const ev of events) {
       if (ev.type === 'PENALTY_APPLIED') {
         const offender = this.gameState.players[ev.record.seat];
         const msg =
@@ -1382,11 +1508,6 @@ export class GameRoom {
         });
       }
     }
-
-    this.scheduleTurnOrBot();
-    this.broadcastRoomState();
-    this.broadcastSanitizedOkeySnapshots();
-    return { ok: true };
   }
 
   public nextRound(requesterId: string): BasicAck {
@@ -1503,6 +1624,7 @@ export class GameRoom {
 
     this.gameState = res.state;
     this.lastActionLog = formatEventLog(res.events, res.state) ?? this.lastActionLog;
+    this.emitPenaltyNotices(res.events);
     this.scheduleTurnOrBot();
     this.broadcastRoomState();
     this.broadcastSanitizedOkeySnapshots();
@@ -1535,6 +1657,7 @@ export class GameRoom {
     this.gameState = current;
     const playerName = current.players[seat].displayName;
     this.lastActionLog = `${playerName} süresi doldu — otomatik hamle yapıldı.`;
+    this.emitPenaltyNotices(eventsAcc);
 
     this.scheduleTurnOrBot();
     this.broadcastRoomState();

@@ -5,9 +5,10 @@ FROM node:22-alpine AS builder
 WORKDIR /app
 
 COPY package.json package-lock.json tsconfig.base.json ./
-COPY packages/okey-engine/package.json packages/okey-engine/tsconfig.json ./packages/okey-engine/
+COPY packages/okey-engine/package.json packages/okey-engine/tsconfig.json packages/okey-engine/tsconfig.build.json ./packages/okey-engine/
 COPY packages/shared/package.json packages/shared/tsconfig.json ./packages/shared/
-COPY apps/server/package.json apps/server/tsconfig.json ./apps/server/
+COPY apps/server/package.json apps/server/tsconfig.json apps/server/tsconfig.build.json ./apps/server/
+COPY apps/web/package.json ./apps/web/
 
 RUN npm ci --workspace=@kafe101/okey-engine --workspace=@kafe101/shared --workspace=@kafe101/server
 

@@ -49,7 +49,12 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
 
   const voiceState = useVoiceStore((s) => s.peerVoiceStates[player.playerId]);
   const bubble = useSocialStore((s) => s.activeBubbles[player.playerId]);
-  const props = useSocialStore((s) => s.props);
+  const teapotIsBrewed = useSocialStore((s) => s.props.teapot.isBrewed);
+  const heldGlass = useSocialStore((s) =>
+    player.heldItem?.kind === 'tea_glass'
+      ? s.props.glasses.find((g) => g.id === player.heldItem?.id) ?? null
+      : null
+  );
 
   const style = PATRON_STYLES[player.avatarStyleIndex % PATRON_STYLES.length]!;
   const walkPhaseRef = useRef(player.avatarStyleIndex * 1.4);
@@ -68,6 +73,7 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
   useEffect(() => {
     return () => {
       remoteWorldPositions.delete(player.playerId);
+      remoteAvatarAnims.delete(player.playerId);
     };
   }, [player.playerId]);
 
@@ -155,6 +161,7 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
     }
 
     const t = clock.getElapsedTime() + player.avatarStyleIndex * 1.1;
+    const damp = 1 - Math.exp(-10 * dt);
 
     // Kafa rotasyonu (şaplak yiyince baş dönmesi / geri tepme animasyonu!)
     if (headRef.current) {
@@ -166,8 +173,8 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
         headRef.current.rotation.z = Math.cos(t * 18) * 0.35 * remain;
       } else {
         headRef.current.rotation.x = basePitch;
-        headRef.current.rotation.y = THREE.MathUtils.lerp(headRef.current.rotation.y, 0, 0.18);
-        headRef.current.rotation.z = THREE.MathUtils.lerp(headRef.current.rotation.z, 0, 0.18);
+        headRef.current.rotation.y = THREE.MathUtils.lerp(headRef.current.rotation.y, 0, damp);
+        headRef.current.rotation.z = THREE.MathUtils.lerp(headRef.current.rotation.z, 0, damp);
       }
     }
 
@@ -183,27 +190,27 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
       }
       if (leftArmRef.current) {
         leftArmRef.current.rotation.x = -swing * 0.75;
-        leftArmRef.current.rotation.z = THREE.MathUtils.lerp(leftArmRef.current.rotation.z, 0, 0.18);
+        leftArmRef.current.rotation.z = THREE.MathUtils.lerp(leftArmRef.current.rotation.z, 0, damp);
       }
       if (rightArmRef.current && !isWaving && !isSlapAttacking && !isSipping) {
         rightArmRef.current.rotation.x = hasHeld ? -0.95 : swing * 0.75;
         rightArmRef.current.rotation.z = THREE.MathUtils.lerp(
           rightArmRef.current.rotation.z,
           0,
-          0.18
+          damp
         );
       }
       if (torsoRef.current) {
         torsoRef.current.position.y = Math.abs(Math.sin(walkPhaseRef.current)) * 0.025;
-        torsoRef.current.rotation.z = THREE.MathUtils.lerp(torsoRef.current.rotation.z, 0, 0.18);
+        torsoRef.current.rotation.z = THREE.MathUtils.lerp(torsoRef.current.rotation.z, 0, damp);
       }
     } else {
       if (leftLegRef.current && rightLegRef.current) {
-        leftLegRef.current.rotation.x = THREE.MathUtils.lerp(leftLegRef.current.rotation.x, 0, 0.18);
+        leftLegRef.current.rotation.x = THREE.MathUtils.lerp(leftLegRef.current.rotation.x, 0, damp);
         rightLegRef.current.rotation.x = THREE.MathUtils.lerp(
           rightLegRef.current.rotation.x,
           0,
-          0.18
+          damp
         );
       }
       if (leftArmRef.current) {
@@ -211,21 +218,21 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
         leftArmRef.current.rotation.x = THREE.MathUtils.lerp(
           leftArmRef.current.rotation.x,
           targetLeftX,
-          0.18
+          damp
         );
-        leftArmRef.current.rotation.z = THREE.MathUtils.lerp(leftArmRef.current.rotation.z, 0, 0.18);
+        leftArmRef.current.rotation.z = THREE.MathUtils.lerp(leftArmRef.current.rotation.z, 0, damp);
       }
       if (rightArmRef.current && !isWaving && !isSlapAttacking && !isSipping) {
         const targetRightX = hasHeld ? -1.05 : isSitting ? -1.45 : 0;
         rightArmRef.current.rotation.x = THREE.MathUtils.lerp(
           rightArmRef.current.rotation.x,
           targetRightX,
-          0.18
+          damp
         );
         rightArmRef.current.rotation.z = THREE.MathUtils.lerp(
           rightArmRef.current.rotation.z,
           0,
-          0.18
+          damp
         );
       }
       if (torsoRef.current) {
@@ -234,7 +241,7 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
           const remain = Math.max(0, (anim.slapHitUntilMs - nowPerf) / 950);
           torsoRef.current.rotation.z = Math.sin(t * 16) * 0.16 * remain;
         } else {
-          torsoRef.current.rotation.z = THREE.MathUtils.lerp(torsoRef.current.rotation.z, 0, 0.18);
+          torsoRef.current.rotation.z = THREE.MathUtils.lerp(torsoRef.current.rotation.z, 0, damp);
         }
       }
     }
@@ -269,10 +276,6 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
 
   const isSpeaking = voiceState?.speaking ?? false;
   const isMuted = voiceState?.muted ?? player.muted;
-  const heldGlass =
-    player.heldItem?.kind === 'tea_glass'
-      ? props.glasses.find((g) => g.id === player.heldItem?.id) ?? null
-      : null;
 
   return (
     <group ref={rootRef} name={`remote_player_${player.playerId}`} position={player.position}>
@@ -352,7 +355,7 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
                 userData={{ ignoreRaycast: true }}
               >
                 <TeapotProcedural
-                  steamIntensity={props.teapot.isBrewed ? 0.7 : 0.15}
+                  steamIntensity={teapotIsBrewed ? 0.7 : 0.15}
                 />
               </group>
             )}

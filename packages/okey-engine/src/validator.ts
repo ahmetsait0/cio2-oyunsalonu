@@ -1,5 +1,5 @@
-import { TILE_COLORS } from './constants';
-import { resolveEffectiveTile } from './deck';
+import { TILE_COLORS } from './constants.js';
+import { resolveEffectiveTile } from './deck.js';
 import type {
   EngineErrorCode,
   MeldKind,
@@ -9,7 +9,7 @@ import type {
   TileColor,
   TileNumber,
   TileSpec,
-} from './types';
+} from './types.js';
 
 export interface ValidatedMeld {
   readonly ok: true;

@@ -6,6 +6,7 @@ import { CuboidCollider, RigidBody, type RapierRigidBody } from '@react-three/ra
 import * as THREE from 'three';
 import { OKEY_RACK_LAYOUT } from '@kafe101/shared';
 import { soundManager } from '@/lib/sound-manager';
+import { useCafeStore } from '@/stores/use-cafe-store';
 import { useMultiplayerStore } from '@/stores/use-multiplayer-store';
 import { useOkeyStore } from '@/stores/use-okey-store';
 import { getDieMaterials, getSharedDieGeometry } from './TileTextures';
@@ -206,6 +207,12 @@ export function PhysicalDice3D() {
       sim.resolved = true;
       sim.active = false;
 
+      // Zarlar durduğunda hızlarını sıfırla ki gizli sensör modunda aşağı sürüklenmesinler
+      b1.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      b1.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      b2.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      b2.setAngvel({ x: 0, y: 0, z: 0 }, true);
+
       const r1 = b1.rotation();
       const r2 = b2.rotation();
       quat1.current.set(r1.x, r1.y, r1.z, r1.w);
@@ -233,6 +240,7 @@ export function PhysicalDice3D() {
       {showDiceOnTable && phase === 'ROLLING_DICE' && !isDiceRolling && (
         <group
           onClick={(e) => {
+            if (useCafeStore.getState().posture !== 'SEATED') return;
             e.stopPropagation();
             requestDiceRoll();
           }}

@@ -61,7 +61,7 @@ export function resolveServerConfig(): ResolvedServerConfig {
   }
 
   const fromEnv = normalizeServerUrl(
-    process.env.NEXT_PUBLIC_WS_URL ?? process.env.VITE_WS_URL
+    process.env.NEXT_PUBLIC_WS_URL?.trim() || process.env.VITE_WS_URL?.trim()
   );
   if (fromEnv) {
     return { url: fromEnv, httpBaseUrl: toHttpBaseUrl(fromEnv), source: 'env' };

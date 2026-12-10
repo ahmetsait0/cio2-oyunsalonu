@@ -1,4 +1,4 @@
-import type { MatchConfig, PlayerSeatIndex, TileColor, TileNumber } from './types';
+import type { MatchConfig, PlayerSeatIndex, TileColor, TileNumber } from './types.js';
 
 export const TILE_COLORS: readonly TileColor[] = ['red', 'yellow', 'blue', 'black'] as const;
 

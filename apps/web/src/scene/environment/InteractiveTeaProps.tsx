@@ -59,6 +59,7 @@ function PourStreamVisual({ position }: { position: [number, number, number] }) 
  */
 function InteractiveStoveBurner() {
   const teapot = useSocialStore((s) => s.props.teapot);
+  const activePour = useSocialStore((s) => s.activePour);
   const localHeldItem = useSocialStore((s) => s.localHeldItem);
   const badgeRef = useRef<HTMLDivElement>(null);
 
@@ -216,7 +217,10 @@ function InteractiveStoveBurner() {
                   ? Math.max(0.25, teapot.brewProgress / 100)
                   : 0
             }
-            isPouring={teapot.pouringUntilMs !== null && Date.now() < teapot.pouringUntilMs}
+            isPouring={
+              activePour !== null ||
+              (teapot.pouringUntilMs !== null && Date.now() < teapot.pouringUntilMs)
+            }
           />
           <Html position={[0, 0.48, 0]} center distanceFactor={5.5}>
             <div
@@ -248,6 +252,7 @@ function InteractiveStoveBurner() {
  */
 function InteractiveCounterTeapot() {
   const teapot = useSocialStore((s) => s.props.teapot);
+  const activePour = useSocialStore((s) => s.activePour);
   const localHeldItem = useSocialStore((s) => s.localHeldItem);
 
   useEffect(() => {
@@ -270,6 +275,18 @@ function InteractiveCounterTeapot() {
             };
           }
           if (ctx.heldItem.kind === 'tea_glass') {
+            const glass = useSocialStore
+              .getState()
+              .props.glasses.find((g) => g.id === ctx.heldItem?.id);
+            if (glass && glass.fillLevel >= 0.99) {
+              return {
+                targetId: 'prop_teapot_counter',
+                primaryKey: '—',
+                primaryLabel: 'Bardak Zaten Dolu',
+                subtitle: `Çaydanlık: ${statusLabel}`,
+                disabledReason: '[F] Yudumla veya masaya bırak',
+              };
+            }
             if (pot.isBrewed) {
               return {
                 targetId: 'prop_teapot_counter',
@@ -304,7 +321,10 @@ function InteractiveCounterTeapot() {
         const pot = useSocialStore.getState().props.teapot;
         if (pot.location === 'counter' && ctx.heldItem === null) return true;
         if (pot.location === 'counter' && ctx.heldItem?.kind === 'tea_glass' && pot.isBrewed) {
-          return true;
+          const glass = useSocialStore
+            .getState()
+            .props.glasses.find((g) => g.id === ctx.heldItem?.id);
+          return Boolean(glass && glass.fillLevel < 0.99);
         }
         if (pot.location !== 'counter' && ctx.heldItem?.kind === 'teapot') return true;
         return false;
@@ -359,7 +379,10 @@ function InteractiveCounterTeapot() {
         <group userData={{ interactableId: 'prop_teapot_counter' }}>
           <TeapotProcedural
             steamIntensity={teapot.isBrewed ? 0.55 : teapot.temperature > 45 ? 0.2 : 0}
-            isPouring={teapot.pouringUntilMs !== null && Date.now() < teapot.pouringUntilMs}
+            isPouring={
+              activePour !== null ||
+              (teapot.pouringUntilMs !== null && Date.now() < teapot.pouringUntilMs)
+            }
           />
         </group>
       )}

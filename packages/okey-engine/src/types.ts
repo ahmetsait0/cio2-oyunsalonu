@@ -167,7 +167,7 @@ export interface SanitizedPlayerState extends Omit<PlayerGameState, 'hand'> {
   readonly hand?: Tile[];
 }
 
-export interface SanitizedGameState extends Omit<GameState, 'drawPile' | 'players'> {
+export interface SanitizedGameState extends Omit<GameState, 'drawPile' | 'players' | 'rngSeed'> {
   readonly viewerSeat: PlayerSeatIndex | null;
   readonly deckRemainingCount: number;
   readonly players: Record<PlayerSeatIndex, SanitizedPlayerState>;

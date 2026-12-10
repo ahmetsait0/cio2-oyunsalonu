@@ -79,34 +79,44 @@ export function OkeyTableGame3D() {
 
   // Masaya açılan perleri koltuk bakış açısına hizalı 3D koordinatlara diz
   const viewerYaw = (humanSeat ?? 0) * (Math.PI / 2);
-  const tableMeldsLayout = useMemo(() => {
+  const { layouts: tableMeldsLayout, targets: computedMeldTargets } = useMemo(() => {
     const melds = gameState?.tableMelds ?? [];
     if (melds.length === 0) {
-      meldTargetsRef.current = [];
-      return [];
+      return {
+        layouts: [] as {
+          meld: TableMeld;
+          localCenter: [number, number, number];
+          slotOffsetsX: number[];
+        }[],
+        targets: [] as TableMeldDropTarget[],
+      };
     }
 
     const yawQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), viewerYaw);
     const centerBase = new THREE.Vector3(0, OKEY_RACK_LAYOUT.feltY + 0.007, 0);
 
-    // Yerel (viewer-aligned) grid: 4 satır x ~0.76m genişlik
+    // Yerel (viewer-aligned) grid: yoğun masalarda sıkılaştırarak atış/ıstaka bölgesine taşmayı önle
     const layouts: {
       meld: TableMeld;
       localCenter: [number, number, number];
       slotOffsetsX: number[];
     }[] = [];
 
-    let cursorX = -0.35;
-    let cursorZ = -0.27;
-    const rowStepZ = 0.082;
+    const isDense = melds.length > 9;
+    let cursorX = isDense ? -0.4 : -0.35;
+    let cursorZ = isDense ? -0.33 : -0.27;
+    const maxRowX = isDense ? 0.42 : 0.36;
+    const rowStepZ = isDense ? 0.068 : 0.082;
+    const maxZ = 0.34;
     const tileStep = 0.036;
     const targets: TableMeldDropTarget[] = [];
 
     for (const meld of melds) {
       const meldWidth = meld.slots.length * tileStep;
-      if (cursorX + meldWidth > 0.36 && cursorX > -0.35) {
-        cursorX = -0.35;
-        cursorZ += rowStepZ;
+      const rowStartX = isDense ? -0.4 : -0.35;
+      if (cursorX + meldWidth > maxRowX && cursorX > rowStartX) {
+        cursorX = rowStartX;
+        cursorZ = Math.min(maxZ, cursorZ + rowStepZ);
       }
 
       // Orta deste, gösterge ve zar alanını (z: -0.05..+0.09) her zaman boş bırak
@@ -114,22 +124,24 @@ export function OkeyTableGame3D() {
         cursorZ = 0.11;
       }
 
+      const clampedZ = Math.min(maxZ, cursorZ);
       const centerX = cursorX + meldWidth / 2 - tileStep / 2;
       const slotOffsetsX = meld.slots.map(
         (_slot, idx) => (idx - (meld.slots.length - 1) / 2) * tileStep
       );
 
-      const localVec = new THREE.Vector3(centerX, 0, cursorZ)
+      const localVec = new THREE.Vector3(centerX, 0, clampedZ)
         .applyQuaternion(yawQuat)
         .add(centerBase);
 
       const slotWorlds = slotOffsetsX.map((ox) =>
-        new THREE.Vector3(centerX + ox, 0, cursorZ).applyQuaternion(yawQuat).add(centerBase)
+        new THREE.Vector3(centerX + ox, 0, clampedZ).applyQuaternion(yawQuat).add(centerBase)
       );
 
       targets.push({
         meld,
         centerWorld: localVec,
+        yaw: viewerYaw,
         halfWidth: Math.max(0.06, meldWidth / 2),
         halfDepth: 0.04,
         slotWorlds,
@@ -137,16 +149,19 @@ export function OkeyTableGame3D() {
 
       layouts.push({
         meld,
-        localCenter: [centerX, 0.007, cursorZ],
+        localCenter: [centerX, 0.007, clampedZ],
         slotOffsetsX,
       });
 
-      cursorX += meldWidth + 0.036;
+      cursorX += meldWidth + (isDense ? 0.026 : 0.036);
     }
 
-    meldTargetsRef.current = targets;
-    return layouts;
+    return { layouts, targets };
   }, [gameState?.tableMelds, viewerYaw]);
+
+  useEffect(() => {
+    meldTargetsRef.current = computedMeldTargets;
+  }, [computedMeldTargets]);
 
   const revealAllHands =
     gameState?.phase === 'ROUND_END' || gameState?.phase === 'MATCH_END';

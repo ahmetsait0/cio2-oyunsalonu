@@ -5,9 +5,9 @@ import {
   INDICATOR_BONUS_POINTS,
   PENALTY_POINTS,
   SEATS,
-} from './constants';
-import { dealRoundTiles, getLeftSeat, getNextSeat, isTrueOkey } from './deck';
-import { computeRoundResult, determineMatchWinners } from './scorer';
+} from './constants.js';
+import { dealRoundTiles, getLeftSeat, getNextSeat, isTrueOkey } from './deck.js';
+import { computeRoundResult, determineMatchWinners } from './scorer.js';
 import type {
   DomainEvent,
   EngineErrorCode,
@@ -24,7 +24,7 @@ import type {
   SanitizedPlayerState,
   TableMeld,
   Tile,
-} from './types';
+} from './types.js';
 import {
   isTilePlayableOnTable,
   validateLayoffTile,
@@ -33,7 +33,7 @@ import {
   validateRun,
   validateSet,
   validateStealOkey,
-} from './validator';
+} from './validator.js';
 
 function fail(errorCode: EngineErrorCode, message: string): EngineResult {
   return { ok: false, errorCode, message };
@@ -355,8 +355,13 @@ export function applyAction(state: GameState, action: GameAction): EngineResult 
       if (!next.config.enableIndicatorBonus) {
         return fail('INDICATOR_BONUS_DISABLED', 'Bu masada gösterge bonusu kapalı.');
       }
-      if (turn.subPhase !== 'AWAITING_ACTION_OR_DISCARD' || turn.turnNumber > 4 || player.indicatorDeclared) {
-        return fail('INDICATOR_WINDOW_CLOSED', 'Gösterge yalnızca kendi ilk turunuzda atış öncesi beyan edilebilir.');
+      if (
+        turn.subPhase !== 'AWAITING_ACTION_OR_DISCARD' ||
+        turn.turnNumber > 4 ||
+        player.indicatorDeclared ||
+        turn.drewFrom === 'discard'
+      ) {
+        return fail('INDICATOR_WINDOW_CLOSED', 'Gösterge yalnızca kendi ilk turunuzda atış öncesi (yandan almadan) beyan edilebilir.');
       }
       const indicator = next.indicatorTile;
       const hasMatch =
@@ -479,7 +484,15 @@ export function applyAction(state: GameState, action: GameAction): EngineResult 
       for (const groupIds of action.groups) {
         const grpTiles = groupIds.map((id) => byId.get(id)!);
         const asRun = validateRun(grpTiles, okeySpec);
-        const validation = asRun.ok ? asRun : validateSet(grpTiles, okeySpec);
+        const asSet = validateSet(grpTiles, okeySpec);
+        const validation =
+          asRun.ok && asSet.ok
+            ? asSet.scoreValue > asRun.scoreValue
+              ? asSet
+              : asRun
+            : asRun.ok
+              ? asRun
+              : asSet;
         if (!validation.ok) {
           return fail('INVALID_MELD', validation.reason);
         }
@@ -620,6 +633,13 @@ export function applyAction(state: GameState, action: GameAction): EngineResult 
         return fail(extracted.errorCode, extracted.message);
       }
 
+      if (turn.mustUseTileId !== null && !extracted.idSet.has(turn.mustUseTileId)) {
+        return fail(
+          'MUST_USE_TAKEN_DISCARD',
+          'Yandan aldığınız taşı önce masada kullanmalı veya geri bırakmalısınız.'
+        );
+      }
+
       const validation = validateMeld(extracted.tiles, okeySpec, action.kind);
       if (!validation.ok) {
         return fail('INVALID_MELD', validation.reason);
@@ -681,6 +701,13 @@ export function applyAction(state: GameState, action: GameAction): EngineResult 
       }
       const tile = player.hand[tileIdx]!;
 
+      if (turn.mustUseTileId !== null && tile.id !== turn.mustUseTileId) {
+        return fail(
+          'MUST_USE_TAKEN_DISCARD',
+          'Yandan aldığınız taşı önce masada kullanmalı veya geri bırakmalısınız.'
+        );
+      }
+
       const meldIdx = next.tableMelds.findIndex((m) => m.id === action.targetMeldId);
       if (meldIdx === -1) {
         return fail('MELD_NOT_FOUND', `Hedef per bulunamadı: ${action.targetMeldId}`);
@@ -734,6 +761,13 @@ export function applyAction(state: GameState, action: GameAction): EngineResult 
         return fail('TILE_NOT_IN_HAND', `Taş elinizde bulunmuyor: ${action.replacementTileId}`);
       }
       const replacementTile = player.hand[repIdx]!;
+
+      if (turn.mustUseTileId !== null && replacementTile.id !== turn.mustUseTileId) {
+        return fail(
+          'MUST_USE_TAKEN_DISCARD',
+          'Yandan aldığınız taşı önce masada kullanmalı veya geri bırakmalısınız.'
+        );
+      }
 
       const meldIdx = next.tableMelds.findIndex((m) => m.id === action.targetMeldId);
       if (meldIdx === -1) {
@@ -796,9 +830,11 @@ export function applyAction(state: GameState, action: GameAction): EngineResult 
       }
 
       // 2) Bitiş dışı otomatik +101 ceza tespiti
+      const canLayoffThisHand =
+        !(player.openedType === 'pairs' && !next.config.pairOpenerCanLayoff);
       if (isTrueOkey(discardedTile, okeySpec)) {
         recordPenalty(next, action.seat, 'DISCARD_OKEY', discardedTile.id, events);
-      } else if (isTilePlayableOnTable(discardedTile, next.tableMelds, okeySpec)) {
+      } else if (canLayoffThisHand && isTilePlayableOnTable(discardedTile, next.tableMelds, okeySpec)) {
         recordPenalty(next, action.seat, 'DISCARD_PLAYABLE_TILE', discardedTile.id, events);
       }
 
@@ -846,7 +882,7 @@ export function projectStateForSeat(
         : { ...rest, handCount: hand.length };
   }
 
-  const { drawPile, players: _ignoredPlayers, ...restState } = state;
+  const { drawPile, players: _ignoredPlayers, rngSeed: _ignoredSeed, ...restState } = state;
 
   return {
     ...restState,

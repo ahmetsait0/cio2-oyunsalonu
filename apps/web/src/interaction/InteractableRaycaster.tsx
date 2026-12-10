@@ -12,6 +12,15 @@ import type { IInteractable, InteractionContext } from './types';
 
 const CENTER_NDC = new THREE.Vector2(0, 0);
 
+function hasIgnoreRaycastFlag(obj: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = obj;
+  while (cur) {
+    if (cur.userData?.ignoreRaycast) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
 /**
  * Kamera merkezinden 2.5 m ileriye Raycast atarak IInteractable hedeflerini algılar
  * ve [E] tuşu ile etkileşimi tetikler.
@@ -25,8 +34,8 @@ export function InteractableRaycaster() {
   useFrame(() => {
     const state = useCafeStore.getState();
 
-    // Otururken, duraklatılmışken veya henüz kahveye girilmemişken merkez FPS raycast'i kapatılır
-    if (!state.hasEnteredCafe || state.posture !== 'STANDING' || state.isPaused) {
+    // Otururken, duraklatılmışken, adisyon açıkken veya henüz kahveye girilmemişken merkez FPS raycast'i kapatılır
+    if (!state.hasEnteredCafe || state.posture !== 'STANDING' || state.isPaused || state.scorepadOpen) {
       currentTargetRef.current = null;
       if (state.hoveredPrompt !== null) {
         state.setHoveredPrompt(null);
@@ -47,7 +56,7 @@ export function InteractableRaycaster() {
 
     let matched: { item: IInteractable; distance: number } | null = null;
     for (const hit of intersections) {
-      if (hit.object.userData?.ignoreRaycast) continue;
+      if (hasIgnoreRaycastFlag(hit.object)) continue;
 
       const interactable = interactionRegistry.resolveFromObject(hit.object);
       if (interactable) {
@@ -100,7 +109,7 @@ export function InteractableRaycaster() {
       }
 
       const state = useCafeStore.getState();
-      if (!state.hasEnteredCafe || state.posture !== 'STANDING' || state.isPaused) return;
+      if (!state.hasEnteredCafe || state.posture !== 'STANDING' || state.isPaused || state.scorepadOpen) return;
 
       const target = currentTargetRef.current;
       if (!target) return;

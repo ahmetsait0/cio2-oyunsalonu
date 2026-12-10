@@ -9,6 +9,7 @@ import {
 import { OKEY_SEATS } from '@kafe101/shared';
 import { getLeftSeatIndex, useOkeyStore } from '@/stores/use-okey-store';
 import { useCafeStore } from '@/stores/use-cafe-store';
+import { useMultiplayerStore } from '@/stores/use-multiplayer-store';
 import { requestSeatedCameraRecenter } from '@/stores/use-transient-store';
 
 const COLOR_BADGE: Record<TileColor, string> = {
@@ -56,6 +57,9 @@ export function OkeyHud() {
   const hasEnteredCafe = useCafeStore((s) => s.hasEnteredCafe);
   const startStandTransition = useCafeStore((s) => s.startStandTransition);
   const toggleScorepad = useCafeStore((s) => s.toggleScorepad);
+  const playMode = useMultiplayerStore((s) => s.playMode);
+  const roomHostId = useMultiplayerStore((s) => s.room?.hostPlayerId ?? null);
+  const localPlayerId = useMultiplayerStore((s) => s.localPlayerId);
 
   const gameState = useOkeyStore((s) => s.gameState);
   const humanSeat = useOkeyStore((s) => s.humanSeat);
@@ -287,7 +291,7 @@ export function OkeyHud() {
                 >
                   Sonraki Ele Geç ({gameState.roundIndex + 1}/{gameState.config.totalRounds})
                 </button>
-              ) : (
+              ) : playMode !== 'multiplayer' || (localPlayerId !== null && localPlayerId === roomHostId) ? (
                 <button
                   type="button"
                   onClick={() => startNewMatch()}
@@ -295,6 +299,10 @@ export function OkeyHud() {
                 >
                   Yeni Maç Başlat
                 </button>
+              ) : (
+                <span className="rounded-xl border border-amber-300/20 bg-white/5 px-4 py-2 text-xs text-amber-200/80">
+                  Oda sahibinin yeni maç başlatması bekleniyor...
+                </span>
               )}
             </div>
           </div>

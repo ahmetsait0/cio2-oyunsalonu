@@ -4,9 +4,9 @@ import {
   STARTING_HAND_SIZE,
   TILE_COLORS,
   TILE_NUMBERS,
-} from './constants';
-import { createRng, shuffleArray } from './rng';
-import type { EffectiveTile, PlayerSeatIndex, Tile, TileNumber, TileSpec } from './types';
+} from './constants.js';
+import { createRng, shuffleArray } from './rng.js';
+import type { EffectiveTile, PlayerSeatIndex, Tile, TileNumber, TileSpec } from './types.js';
 
 /**
  * 106 taşlık standart 101 Okey setini üretir:

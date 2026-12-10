@@ -30,6 +30,7 @@ export function FirstPersonHands() {
   const hideFactorRef = useRef(0);
 
   const localHeldItem = useSocialStore((s) => s.localHeldItem);
+  const activePour = useSocialStore((s) => s.activePour);
   const teapot = useSocialStore((s) => s.props.teapot);
   const heldGlass = useSocialStore((s) =>
     s.localHeldItem?.kind === 'tea_glass'
@@ -132,7 +133,7 @@ export function FirstPersonHands() {
 
   const isPouringNow =
     localHeldItem?.kind === 'teapot' &&
-    (transientMotion.pourImpulse > 0.05 ||
+    (activePour !== null ||
       (teapot.pouringUntilMs !== null && Date.now() < teapot.pouringUntilMs));
 
   return (

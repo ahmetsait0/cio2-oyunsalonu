@@ -874,6 +874,7 @@ describe('101 Okey State Machine, Rules, Penalties & Scoring', () => {
     expect(viewP1.viewerSeat).toBe(1);
     expect(viewP1.deckRemainingCount).toBe(state.drawPile.length);
     expect('drawPile' in viewP1).toBe(false);
+    expect('rngSeed' in viewP1).toBe(false);
     expect(viewP1.players[1].hand).toHaveLength(3);
     expect(viewP1.players[0].hand).toBeUndefined();
     expect(viewP1.players[0].handCount).toBe(2);
@@ -882,7 +883,79 @@ describe('101 Okey State Machine, Rules, Penalties & Scoring', () => {
 
     const spectatorView = getSanitizedStateForPlayer(state, 'unknown_spectator');
     expect(spectatorView.viewerSeat).toBeNull();
+    expect('rngSeed' in spectatorView).toBe(false);
     expect(spectatorView.players[0].hand).toBeUndefined();
     expect(spectatorView.players[1].hand).toBeUndefined();
+  });
+
+  it('prevents TAKE_DISCARD deadlock by requiring mustUseTileId in the first table action', () => {
+    const state = buildCustomPlayingState({
+      0: [t('red', 10), t('red', 11), t('red', 12), t('black', 2)],
+      1: [t('blue', 1)],
+      2: [t('yellow', 1)],
+      3: [t('black', 1)],
+    });
+    state.players[0].openedType = 'runs';
+    state.turn!.subPhase = 'AWAITING_DRAW';
+    const sideTile = t('yellow', 4);
+    state.discardPiles[3].push(sideTile);
+
+    const took = applyAction(state, { type: 'TAKE_DISCARD', seat: 0 });
+    expect(took.ok).toBe(true);
+    if (!took.ok) return;
+    expect(took.state.turn?.mustUseTileId).toBe(sideTile.id);
+
+    // Yandan alınan taşı içermeyen başka bir per indirme reddedilmeli (deadlock oluşmasın)
+    const illegalMeld = applyAction(took.state, {
+      type: 'PLACE_MELD',
+      seat: 0,
+      tileIds: ['red_10_0', 'red_11_0', 'red_12_0'],
+    });
+    expect(illegalMeld.ok).toBe(false);
+    if (!illegalMeld.ok) {
+      expect(illegalMeld.errorCode).toBe('MUST_USE_TAKEN_DISCARD');
+    }
+
+    // Oyuncu hâlâ yandan aldığı taşı +101 ceza ile geri bırakabilmeli
+    const returned = applyAction(took.state, { type: 'RETURN_TAKEN_DISCARD', seat: 0 });
+    expect(returned.ok).toBe(true);
+    if (returned.ok) {
+      expect(returned.state.turn?.subPhase).toBe('AWAITING_DRAW');
+      expect(returned.state.turn?.mustUseTileId).toBeNull();
+    }
+  });
+
+  it('does not apply DISCARD_PLAYABLE_TILE penalty to pair openers when pairOpenerCanLayoff is false', () => {
+    const state = buildCustomPlayingState({
+      0: [t('red', 10), t('red', 11), t('red', 12), t('black', 5)],
+      1: [t('red', 13), t('yellow', 2)],
+      2: [t('blue', 1)],
+      3: [t('yellow', 1)],
+    });
+    state.config.pairOpenerCanLayoff = false;
+    state.players[0].openedType = 'runs';
+    state.players[1].openedType = 'pairs';
+    const r10 = t('red', 10);
+    const r11 = t('red', 11);
+    const r12 = t('red', 12);
+    state.tableMelds.push({
+      id: 'meld_1',
+      ownerSeat: 0,
+      kind: 'run',
+      slots: [
+        { tileId: r10.id, tile: r10, resolvedColor: 'red', resolvedNumber: 10, isWildcard: false },
+        { tileId: r11.id, tile: r11, resolvedColor: 'red', resolvedNumber: 11, isWildcard: false },
+        { tileId: r12.id, tile: r12, resolvedColor: 'red', resolvedNumber: 12, isWildcard: false },
+      ],
+      scoreValue: 33,
+    });
+    state.turn!.activeSeat = 1;
+    state.turn!.subPhase = 'AWAITING_ACTION_OR_DISCARD';
+
+    const disc = applyAction(state, { type: 'DISCARD_TILE', seat: 1, tileId: 'red_13_0' });
+    expect(disc.ok).toBe(true);
+    if (disc.ok) {
+      expect(disc.state.penalties.filter((p) => p.seat === 1)).toHaveLength(0);
+    }
   });
 });

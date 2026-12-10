@@ -21,6 +21,7 @@ import { OkeyTile3D } from './OkeyTile3D';
 export interface TableMeldDropTarget {
   meld: TableMeld;
   centerWorld: THREE.Vector3;
+  yaw: number;
   halfWidth: number;
   halfDepth: number;
   slotWorlds: THREE.Vector3[];
@@ -135,11 +136,29 @@ export function TileRack3D({
 
   const cleanupWindowListeners = useRef<(() => void) | null>(null);
 
+  const cancelActiveDrag = useCallback(() => {
+    if (!dragRuntimeRef.current.active) return;
+    dragRuntimeRef.current.active = false;
+    cleanupWindowListeners.current?.();
+    cleanupWindowListeners.current = null;
+    onDragTargetChange?.('none');
+    setDragState(null);
+  }, [onDragTargetChange]);
+
   useEffect(() => {
     return () => {
       cleanupWindowListeners.current?.();
     };
   }, []);
+
+  // Masa kalkışı, el değişimi veya sunucu timeout'unda taşın elden çıkması halinde sürüklemeyi temizle
+  useEffect(() => {
+    const runtime = dragRuntimeRef.current;
+    if (!runtime.active) return;
+    if (posture !== 'SEATED' || !handById.has(runtime.tileId)) {
+      cancelActiveDrag();
+    }
+  }, [cancelActiveDrag, handById, posture]);
 
   const beginTilePointerDown = useCallback(
     (e: ThreeEvent<PointerEvent>, tileId: string, slotIndex: number) => {
@@ -235,8 +254,13 @@ export function TileRack3D({
             zone = 'discard';
           } else {
             for (const target of meldTargetsRef.current) {
-              const distX = Math.abs(hitWorld.current.x - target.centerWorld.x);
-              const distZ = Math.abs(hitWorld.current.z - target.centerWorld.z);
+              const dxWorld = hitWorld.current.x - target.centerWorld.x;
+              const dzWorld = hitWorld.current.z - target.centerWorld.z;
+              const cos = Math.cos(target.yaw);
+              const sin = Math.sin(target.yaw);
+              // Dünya farkını per grubunun yerel eksenlerine (inverse Y yaw) döndür
+              const distX = Math.abs(dxWorld * cos - dzWorld * sin);
+              const distZ = Math.abs(dxWorld * sin + dzWorld * cos);
               if (distX <= target.halfWidth + 0.05 && distZ <= target.halfDepth + 0.05) {
                 zone = 'meld';
                 meldId = target.meld.id;
@@ -280,15 +304,29 @@ export function TileRack3D({
         cleanupWindowListeners.current = null;
         onDragTargetChange?.('none');
 
+        if (useCafeStore.getState().posture !== 'SEATED') {
+          setDragState(null);
+          return;
+        }
+
+        const currentOkey = useOkeyStore.getState();
+        const stillHasTile = currentOkey.rackSlots.includes(runtime.tileId);
+        if (!stillHasTile) {
+          setDragState(null);
+          return;
+        }
+
         if (!runtime.moved) {
-          const prev = useOkeyStore.getState().selectedTileId;
+          const prev = currentOkey.selectedTileId;
           selectTile(prev === runtime.tileId ? null : runtime.tileId);
           setDragState(null);
           return;
         }
 
         if (runtime.hoverZone === 'rack' && runtime.hoverSlot !== null) {
-          moveRackTile(runtime.fromSlot, runtime.hoverSlot);
+          if (currentOkey.rackSlots[runtime.fromSlot] === runtime.tileId) {
+            moveRackTile(runtime.fromSlot, runtime.hoverSlot);
+          }
         } else if (runtime.hoverZone === 'discard') {
           discardTile(runtime.tileId);
         } else if (runtime.hoverZone === 'meld' && runtime.hoverMeldId) {
@@ -302,15 +340,24 @@ export function TileRack3D({
         setDragState(null);
       };
 
+      const handleCancel = () => {
+        cancelActiveDrag();
+      };
+
       window.addEventListener('pointermove', handleMove);
       window.addEventListener('pointerup', handleUp);
+      window.addEventListener('pointercancel', handleCancel);
+      window.addEventListener('blur', handleCancel);
       cleanupWindowListeners.current = () => {
         window.removeEventListener('pointermove', handleMove);
         window.removeEventListener('pointerup', handleUp);
+        window.removeEventListener('pointercancel', handleCancel);
+        window.removeEventListener('blur', handleCancel);
       };
     },
     [
       camera,
+      cancelActiveDrag,
       discardTile,
       gl.domElement,
       isHuman,

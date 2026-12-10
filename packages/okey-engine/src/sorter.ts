@@ -1,5 +1,5 @@
-import { RACK_ROW_WIDTH, RACK_SLOT_COUNT, TILE_COLORS } from './constants';
-import { resolveEffectiveTile } from './deck';
+import { RACK_ROW_WIDTH, RACK_SLOT_COUNT, TILE_COLORS } from './constants.js';
+import { resolveEffectiveTile } from './deck.js';
 import type {
   MeldKind,
   PairSortResult,
@@ -10,8 +10,8 @@ import type {
   TileColor,
   TileNumber,
   TileSpec,
-} from './types';
-import { validatePair, validateRun, validateSet } from './validator';
+} from './types.js';
+import { validatePair, validateRun, validateSet } from './validator.js';
 
 interface CandidateGroup {
   readonly mask: number; // Bitmask (0..22 taş için 32-bit int yeterlidir)
@@ -194,41 +194,56 @@ function generateCandidates(hand: readonly Tile[], okeySpec: TileSpec): Candidat
 }
 
 function buildRackSlots(groups: readonly (readonly Tile[])[], leftovers: readonly Tile[]): (string | null)[] {
-  const slots: (string | null)[] = Array.from({ length: RACK_SLOT_COUNT }, () => null);
-  let cursor = 0;
+  const tryPack = (useGaps: boolean): { slots: (string | null)[]; overflow: Tile[] } => {
+    const slots: (string | null)[] = Array.from({ length: RACK_SLOT_COUNT }, () => null);
+    const overflow: Tile[] = [];
+    let cursor = 0;
 
-  for (const grp of groups) {
-    // Grup satır sonuna sığmıyorsa alt sıraya geçir
-    if (cursor < RACK_ROW_WIDTH && cursor + grp.length > RACK_ROW_WIDTH) {
-      cursor = RACK_ROW_WIDTH;
-    }
-    for (const tile of grp) {
-      if (cursor < RACK_SLOT_COUNT) {
+    for (const grp of groups) {
+      if (cursor < RACK_ROW_WIDTH && cursor + grp.length > RACK_ROW_WIDTH) {
+        cursor = RACK_ROW_WIDTH;
+      }
+      if (cursor + grp.length > RACK_SLOT_COUNT) {
+        overflow.push(...grp);
+        continue;
+      }
+      for (const tile of grp) {
         slots[cursor] = tile.id;
         cursor += 1;
       }
+      if (useGaps && cursor < RACK_SLOT_COUNT && cursor !== RACK_ROW_WIDTH) {
+        cursor += 1;
+      }
     }
-    // Gruplar arasına 1 boşluk bırak
-    if (cursor < RACK_SLOT_COUNT && cursor !== RACK_ROW_WIDTH) {
-      cursor += 1;
+
+    if (cursor < RACK_ROW_WIDTH && leftovers.length > 0 && RACK_SLOT_COUNT - RACK_ROW_WIDTH >= leftovers.length) {
+      cursor = Math.max(cursor, RACK_ROW_WIDTH);
     }
+    for (const tile of leftovers) {
+      if (cursor < RACK_SLOT_COUNT) {
+        slots[cursor] = tile.id;
+        cursor += 1;
+      } else {
+        overflow.push(tile);
+      }
+    }
+    return { slots, overflow };
+  };
+
+  // 1) Önce gruplar arası 1 boşluklu temiz yerleşimi dene
+  const spaced = tryPack(true);
+  if (spaced.overflow.length === 0) {
+    return spaced.slots;
   }
 
-  if (cursor < RACK_ROW_WIDTH && leftovers.length > 0) {
-    cursor = Math.max(cursor, RACK_ROW_WIDTH);
+  // 2) Yoğun ellerde (örn. 11 çift) boşluksuz sıkıştır ki hiçbir taş düşmesin
+  const compact = tryPack(false);
+  for (const tile of compact.overflow) {
+    const freeIdx = compact.slots.indexOf(null);
+    if (freeIdx === -1) break;
+    compact.slots[freeIdx] = tile.id;
   }
-  for (const tile of leftovers) {
-    if (cursor >= RACK_SLOT_COUNT) {
-      const freeIdx = slots.indexOf(null);
-      if (freeIdx === -1) break;
-      slots[freeIdx] = tile.id;
-    } else {
-      slots[cursor] = tile.id;
-      cursor += 1;
-    }
-  }
-
-  return slots;
+  return compact.slots;
 }
 
 /**
@@ -448,7 +463,15 @@ export function analyzeRackGroups(
 
       if (tiles.length >= 3) {
         const runRes = validateRun(tiles, okeySpec);
-        const meldRes = runRes.ok ? runRes : validateSet(tiles, okeySpec);
+        const setRes = validateSet(tiles, okeySpec);
+        const meldRes =
+          runRes.ok && setRes.ok
+            ? setRes.scoreValue > runRes.scoreValue
+              ? setRes
+              : runRes
+            : runRes.ok
+              ? runRes
+              : setRes;
         if (meldRes.ok) {
           const tileIds = tiles.map((t) => t.id);
           groups.push({

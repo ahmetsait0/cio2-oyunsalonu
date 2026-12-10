@@ -1,5 +1,5 @@
 import type { GameAction, PlayerSeatIndex, SanitizedGameState } from '@kafe101/okey-engine';
-import type { QuickEmoteId } from './cafe-layout';
+import type { QuickEmoteId } from './cafe-layout.js';
 import type {
   EmoteEventPayload,
   HeldItemKind,
@@ -11,7 +11,7 @@ import type {
   SlapEventPayload,
   TeaOfferEventPayload,
   WorldPropsState,
-} from './world-types';
+} from './world-types.js';
 
 export interface ServerHealthResponse {
   ok: true;

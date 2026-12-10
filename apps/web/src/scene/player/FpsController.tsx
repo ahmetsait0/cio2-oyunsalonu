@@ -32,11 +32,15 @@ export function FpsController() {
   const bodyRef = useRef<RapierRigidBody>(null);
   const posture = useCafeStore((s) => s.posture);
   const isPaused = useCafeStore((s) => s.isPaused);
+  const scorepadOpen = useCafeStore((s) => s.scorepadOpen);
+  const hasEnteredCafe = useCafeStore((s) => s.hasEnteredCafe);
   const mouseSensitivity = useSettingsStore((s) => s.mouseSensitivity);
 
   // Tuş durumları
   const keysRef = useRef<Record<string, boolean>>({});
   const jumpQueuedRef = useRef(false);
+  const groundedFramesRef = useRef(0);
+  const prevEnteredRef = useRef(false);
   const bobPhaseRef = useRef(0);
   const lastStepIndexRef = useRef(0);
   const shakeQuat = useRef(new THREE.Quaternion());
@@ -86,7 +90,32 @@ export function FpsController() {
   const yawQuat = useRef(new THREE.Quaternion());
   const pitchQuat = useRef(new THREE.Quaternion());
 
-  // İlk kamerayı okey masasına doğru yönlendir
+  // İlk kamerayı ve yeni kahvehane girişinde Rapier gövdesini başlangıç noktasına sıfırla
+  useEffect(() => {
+    if (hasEnteredCafe && !prevEnteredRef.current) {
+      keysRef.current = {};
+      jumpQueuedRef.current = false;
+      if (bodyRef.current) {
+        bodyRef.current.setTranslation(
+          {
+            x: CAFE_PROPS.spawnPoint[0],
+            y: CAFE_PROPS.spawnPoint[1],
+            z: CAFE_PROPS.spawnPoint[2],
+          },
+          true
+        );
+        bodyRef.current.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      }
+      camera.position.set(
+        CAFE_PROPS.spawnPoint[0],
+        INTERACTION_CONSTANTS.eyeHeightStanding,
+        CAFE_PROPS.spawnPoint[2]
+      );
+      camera.lookAt(0, 1.15, 0);
+    }
+    prevEnteredRef.current = hasEnteredCafe;
+  }, [camera, hasEnteredCafe]);
+
   useEffect(() => {
     camera.position.set(
       CAFE_PROPS.spawnPoint[0],
@@ -115,7 +144,7 @@ export function FpsController() {
         e.preventDefault();
       }
 
-      if (e.code === 'Space' && !e.repeat && !st.isPaused) {
+      if (e.code === 'Space' && !e.repeat && !st.isPaused && !st.scorepadOpen) {
         if (st.posture === 'STANDING') {
           jumpQueuedRef.current = true;
         } else if (st.posture === 'SEATED') {
@@ -129,7 +158,7 @@ export function FpsController() {
 
       // Masadan kalkma ([F] tuşu — TAB artık Adisyon/Skor Kağıdını açar)
       if (e.code === 'KeyF' && !e.repeat) {
-        if (st.posture === 'SEATED' && !st.isPaused) {
+        if (st.posture === 'SEATED' && !st.isPaused && !st.scorepadOpen) {
           st.startStandTransition();
         }
       }
@@ -161,7 +190,8 @@ export function FpsController() {
         (e.button === 0 || e.button === 2) &&
         st.posture === 'STANDING' &&
         st.hasEnteredCafe &&
-        !st.isPaused
+        !st.isPaused &&
+        !st.scorepadOpen
       ) {
         dragState.active = true;
         dragState.lastX = e.clientX;
@@ -209,7 +239,8 @@ export function FpsController() {
         dragState.active &&
         st.posture === 'STANDING' &&
         st.hasEnteredCafe &&
-        !st.isPaused
+        !st.isPaused &&
+        !st.scorepadOpen
       ) {
         const isLocked = document.pointerLockElement === gl.domElement;
         if (isLocked && (e.movementX !== 0 || e.movementY !== 0)) {
@@ -460,7 +491,7 @@ export function FpsController() {
     const vel = body.linvel();
     const pos = body.translation();
 
-    if (store.isPaused || !store.hasEnteredCafe) {
+    if (store.isPaused || store.scorepadOpen || !store.hasEnteredCafe) {
       body.setLinvel({ x: 0, y: vel.y, z: 0 }, true);
       transientMotion.horizontalSpeed = 0;
       camera.position.set(pos.x, pos.y + EYE_OFFSET_FROM_BODY, pos.z);
@@ -502,8 +533,14 @@ export function FpsController() {
     const nextVx = vel.x + (targetVx - vel.x) * accel;
     const nextVz = vel.z + (targetVz - vel.z) * accel;
 
-    // Zemin ve zıplama kontrolü
-    const isGrounded = Math.abs(vel.y) < 0.09 && pos.y <= 0.96;
+    // Zemin ve zıplama kontrolü (alçak mobilya üstünde durmayı da destekler, havada çift zıplamayı engeller)
+    if (Math.abs(vel.y) < 0.05) {
+      groundedFramesRef.current = Math.min(10, groundedFramesRef.current + 1);
+    } else {
+      groundedFramesRef.current = 0;
+    }
+    const isGrounded =
+      pos.y <= 0.96 ? Math.abs(vel.y) < 0.09 : groundedFramesRef.current >= 3;
     let nextVy = vel.y;
     if (jumpQueuedRef.current && isGrounded) {
       nextVy = INTERACTION_CONSTANTS.jumpVelocity;
@@ -600,7 +637,7 @@ export function FpsController() {
         makeDefault={false}
         selector="#pointer-lock-manual-only"
         pointerSpeed={mouseSensitivity}
-        enabled={posture === 'STANDING' && !isPaused}
+        enabled={posture === 'STANDING' && !isPaused && !scorepadOpen}
       />
     </>
   );

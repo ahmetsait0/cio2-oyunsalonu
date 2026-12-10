@@ -166,12 +166,17 @@ export function WallClockProcedural(_props: AssetRenderProps) {
   const hourRef = useRef<THREE.Group>(null);
   const minuteRef = useRef<THREE.Group>(null);
   const secondRef = useRef<THREE.Group>(null);
+  const tzOffsetMsRef = useRef<number | null>(null);
 
   useFrame(() => {
-    const now = new Date();
-    const secs = now.getSeconds() + now.getMilliseconds() / 1000;
-    const mins = now.getMinutes() + secs / 60;
-    const hrs = (now.getHours() % 12) + mins / 60;
+    if (tzOffsetMsRef.current === null) {
+      tzOffsetMsRef.current = new Date().getTimezoneOffset() * 60_000;
+    }
+    const localMs = Date.now() - tzOffsetMsRef.current;
+    const totalSec = ((localMs % 86_400_000) + 86_400_000) % 86_400_000 / 1000;
+    const secs = totalSec % 60;
+    const mins = (totalSec / 60) % 60;
+    const hrs = (totalSec / 3600) % 12;
 
     if (secondRef.current) secondRef.current.rotation.z = -(secs / 60) * Math.PI * 2;
     if (minuteRef.current) minuteRef.current.rotation.z = -(mins / 60) * Math.PI * 2;

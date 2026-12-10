@@ -2,8 +2,8 @@ import {
   OKEY_IN_HAND_PENALTY,
   SEATS,
   UNOPENED_BASE_PENALTY,
-} from './constants';
-import { isTrueOkey, resolveEffectiveTile } from './deck';
+} from './constants.js';
+import { isTrueOkey, resolveEffectiveTile } from './deck.js';
 import type {
   GameState,
   PlayerSeatIndex,
@@ -12,7 +12,7 @@ import type {
   RoundScoreEntry,
   Tile,
   TileSpec,
-} from './types';
+} from './types.js';
 
 export interface FinishContext {
   readonly winnerSeat: PlayerSeatIndex | null;

@@ -180,6 +180,17 @@ describe('Authoritative Multiplayer Server & Spatial Signaling', () => {
     await c2.emitWithAck('world:sit', { seatIndex: 1 });
     await c1.emitWithAck('room:start_with_bots');
 
+    const latestSnaps: { c1: SanitizedGameState | null; c2: SanitizedGameState | null } = {
+      c1: null,
+      c2: null,
+    };
+    c1.on('okey:snapshot', (p: { state: SanitizedGameState }) => {
+      latestSnaps.c1 = p.state;
+    });
+    c2.on('okey:snapshot', (p: { state: SanitizedGameState }) => {
+      latestSnaps.c2 = p.state;
+    });
+
     const playingHumanPromise = waitForEvent<{ state: SanitizedGameState }>(
       c1,
       'okey:snapshot',
@@ -209,7 +220,8 @@ describe('Authoritative Multiplayer Server & Spatial Signaling', () => {
     expect(fakeSeat.ok).toBe(false);
 
     // Aktif oyuncu gerekirse kart çeker (başlangıç oyuncusu 22 taşla zaten AWAITING_ACTION_OR_DISCARD olur)
-    let stateToDiscard: SanitizedGameState = snapAtHuman.state;
+    let activeStateOnOwnSocket: SanitizedGameState | null =
+      activeSeat === 0 ? latestSnaps.c1 : latestSnaps.c2;
     if (snapAtHuman.state.turn?.subPhase === 'AWAITING_DRAW') {
       const actionReadyPromise = waitForEvent<{ state: SanitizedGameState }>(
         activeClient,
@@ -223,32 +235,18 @@ describe('Authoritative Multiplayer Server & Spatial Signaling', () => {
         seat: activeSeat,
       });
       expect(drawOk.ok).toBe(true);
-      stateToDiscard = (await actionReadyPromise).state;
-    } else {
-      // Başlangıç oyuncusu için de kendi snapshot'ında elinin geldiğinden emin ol
-      if ((stateToDiscard.players[activeSeat].hand?.length ?? 0) === 0) {
-        stateToDiscard = (
-          await waitForEvent<{ state: SanitizedGameState }>(
-            activeClient,
-            'okey:snapshot',
-            (p) => (p.state.players[activeSeat].hand?.length ?? 0) > 0
-          )
-        ).state;
-      }
+      activeStateOnOwnSocket = (await actionReadyPromise).state;
+    } else if (!activeStateOnOwnSocket || (activeStateOnOwnSocket.players[activeSeat].hand?.length ?? 0) === 0) {
+      activeStateOnOwnSocket = (
+        await waitForEvent<{ state: SanitizedGameState }>(
+          activeClient,
+          'okey:snapshot',
+          (p) => (p.state.players[activeSeat].hand?.length ?? 0) > 0
+        )
+      ).state;
     }
 
-    const activeStateOnOwnSocket =
-      stateToDiscard.viewerSeat === activeSeat
-        ? stateToDiscard
-        : (
-            await waitForEvent<{ state: SanitizedGameState }>(
-              activeClient,
-              'okey:snapshot',
-              (p) => (p.state.players[activeSeat].hand?.length ?? 0) > 0
-            )
-          ).state;
-
-    const tileToDiscard = activeStateOnOwnSocket.players[activeSeat].hand![0]!;
+    const tileToDiscard = activeStateOnOwnSocket!.players[activeSeat].hand![0]!;
 
     const discOk = await activeClient.emitWithAck('okey:action', {
       type: 'DISCARD_TILE',
@@ -573,5 +571,66 @@ describe('Authoritative Multiplayer Server & Spatial Signaling', () => {
     const quickAck = await c1.emitWithAck('social:emote', { emoteId: 1 });
     expect(quickAck.ok).toBe(true);
     expect((await quickPromise).text).toBe('Çaylar benden!');
+  });
+
+  it('survives non-function ack DoS, blocks seat hijack by displayName, deduplicates room:join, and cleans up empty active rooms', async () => {
+    const { server, port } = await bootTestServer({
+      diceSettleMs: 30,
+      botStepMs: 60,
+      emptyRoomTtlMs: 120,
+    });
+    const c1 = await connectClient(port);
+    const c2 = await connectClient(port);
+    clients.push(c1, c2);
+
+    // CRITICAL-04: Fonksiyon olmayan ack parametresi sunucuyu çökertmemeli
+    (c1 as unknown as { emit: (ev: string, p: unknown, badAck: unknown) => void }).emit(
+      'room:create',
+      { playerName: 'TestDoS' },
+      'not-a-function'
+    );
+    await new Promise((r) => setTimeout(r, 40));
+
+    // Sunucu hâlâ ayakta ve normal oda oluşturabiliyor olmalı
+    const createRes = await c1.emitWithAck('room:create', { playerName: 'Ahmet' });
+    expect(createRes.ok).toBe(true);
+    if (!createRes.ok) return;
+
+    // HIGH-01: Aynı soketten tekrar room:join hayalet ikinci kayıt oluşturmamalı
+    const dupJoin = await c1.emitWithAck('room:join', {
+      roomCode: createRes.roomCode,
+      playerName: 'Ahmet',
+    });
+    expect(dupJoin.ok).toBe(true);
+    if (dupJoin.ok) {
+      expect(dupJoin.room.players).toHaveLength(1);
+    }
+
+    await c1.emitWithAck('world:sit', { seatIndex: 0 });
+    await c1.emitWithAck('room:start_with_bots');
+
+    const snapPromise = waitForEvent<{ state: SanitizedGameState }>(
+      c1,
+      'okey:snapshot',
+      (p) => p.state.phase === 'PLAYING'
+    );
+    await c1.emitWithAck('okey:roll_dice');
+    const snap = await snapPromise;
+    expect('rngSeed' in snap.state).toBe(false);
+
+    // Ahmet bağlantısını koparsın
+    c1.disconnect();
+    await new Promise((r) => setTimeout(r, 40));
+
+    // CRITICAL-05: Saldırgan c2 yalnızca "Ahmet" adıyla (reconnectToken olmadan) koltuğu ele geçirememeli!
+    const hijackRes = await c2.emitWithAck('room:join', {
+      roomCode: createRes.roomCode,
+      playerName: 'Ahmet',
+    });
+    expect(hijackRes.ok).toBe(false);
+
+    // CRITICAL-05: Boş kalan aktif oda TTL sonunda bellekten ve zamanlayıcılardan temizlenmeli
+    await new Promise((r) => setTimeout(r, 200));
+    expect(server.roomManager.getRoomCount()).toBe(0);
   });
 });
