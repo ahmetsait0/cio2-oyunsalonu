@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
-  "installCommand": "cd ../.. && npm install",
+  "installCommand": "cd ../.. && npm install --include=dev",
   "buildCommand": "cd ../.. && npm --workspace=@kafe101/okey-engine run build && npm --workspace=@kafe101/shared run build && npm --workspace=@kafe101/web run build",
   "headers": [
     {

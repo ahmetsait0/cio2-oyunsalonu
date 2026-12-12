@@ -20,7 +20,7 @@ Kök dizinde hazır [`render.yaml`](./render.yaml) dosyası bulunur.
 1. [Render Dashboard](https://dashboard.render.com/) üzerinden **New + → Blueprint** seçin.
 2. GitHub reponuzu (`ahmetsait0/cio2-oyunsalonu`) bağlayın (`main` branch).
 3. Render, `render.yaml` içindeki `kafe101-server` servisini otomatik algılayacaktır:
-   - **Build Command:** `npm install && npm --workspace=@kafe101/okey-engine run build && npm --workspace=@kafe101/shared run build && npm --workspace=@kafe101/server run build`
+   - **Build Command:** `npm install --include=dev && npm --workspace=@kafe101/okey-engine run build && npm --workspace=@kafe101/shared run build && npm --workspace=@kafe101/server run build`
    - **Start Command:** `npm --workspace=@kafe101/server run start`
    - **Health Check Path:** `/health`
 4. Özel domain kullanacaksanız `ALLOWED_ORIGINS` değişkenini ekleyin (`*.vercel.app` için zorunlu değildir).
