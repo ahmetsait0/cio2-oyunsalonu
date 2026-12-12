@@ -10,6 +10,7 @@ export const playerActionStateSchema = z.enum([
   'holding_item',
   'slapping',
   'waving',
+  'sipping',
 ]);
 
 export const roomCreateSchema = z.object({
@@ -144,5 +145,32 @@ export const socialSlapSchema = z.object({
 
 export const socialEmoteSchema = z.object({
   emoteId: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
+});
+
+export const beverageTypeSchema = z.enum([
+  'tea',
+  'oralet_orange',
+  'oralet_kiwi',
+  'oralet_banana',
+  'kusburnu',
+  'ihlamur',
+]);
+
+export const teaOrderSchema = z.object({
+  beverage: beverageTypeSchema,
+});
+
+export const chatSendSchema = z.object({
+  text: z.string().trim().min(1, 'Mesaj boş olamaz').max(220, 'Mesaj en fazla 220 karakter olabilir'),
+});
+
+export const tavlaSitSchema = z.object({
+  seatIndex: z.union([z.literal(0), z.literal(1)]),
+});
+
+export const tavlaMoveSchema = z.object({
+  from: z.union([z.literal('bar'), z.number().int().min(0).max(23)]),
+  to: z.union([z.literal('off'), z.number().int().min(0).max(23)]),
+  die: z.number().int().min(1).max(6),
 });
 

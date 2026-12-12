@@ -1,10 +1,13 @@
 'use client';
 
 import dynamic from 'next/dynamic';
+import { BeverageOrderModal } from '@/components/hud/BeverageOrderModal';
+import { ChatPanel } from '@/components/hud/ChatPanel';
 import { CrosshairAndPrompt } from '@/components/hud/CrosshairAndPrompt';
 import { OkeyHud } from '@/components/hud/OkeyHud';
 import { ScorepadModal } from '@/components/hud/ScorepadModal';
 import { SocialHud } from '@/components/hud/SocialHud';
+import { TavlaGameOverlay } from '@/components/hud/TavlaGameOverlay';
 import { VoiceAndRoomHud } from '@/components/hud/VoiceAndRoomHud';
 import { CafeOverlay } from '@/components/lobby/CafeOverlay';
 
@@ -27,6 +30,9 @@ export default function HomePage() {
       <CafeCanvas />
       <CrosshairAndPrompt />
       <OkeyHud />
+      <TavlaGameOverlay />
+      <BeverageOrderModal />
+      <ChatPanel />
       <ScorepadModal />
       <SocialHud />
       <VoiceAndRoomHud />

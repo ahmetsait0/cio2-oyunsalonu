@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-const textureCache = new Map<string, THREE.CanvasTexture>();
+const textureCache = new Map<string, THREE.Texture>();
 
 function createCachedCanvasTexture(
   key: string,
@@ -14,7 +14,7 @@ function createCachedCanvasTexture(
   }
 ): THREE.CanvasTexture {
   const existing = textureCache.get(key);
-  if (existing) return existing;
+  if (existing instanceof THREE.CanvasTexture) return existing;
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -307,6 +307,49 @@ export function getWallClockTexture(): THREE.CanvasTexture {
 }
 
 export type PaintingVariant = 'bosphorus' | 'tea_poster' | 'tram' | 'calligraphy';
+
+const REAL_PAINTING_URLS: Record<PaintingVariant, string> = {
+  bosphorus: '/paintings/bosphorus.jpg',
+  tea_poster: '/paintings/tea_poster.jpg',
+  tram: '/paintings/tram.jpg',
+  calligraphy: '/paintings/cafe_nostalgia.jpg',
+};
+
+let sharedTextureLoader: THREE.TextureLoader | null = null;
+
+/**
+ * Duvar tabloları için `public/paintings/*.jpg` altındaki gerçek yağlıboya tabloları yükler.
+ * Yüklenememe veya SSR durumunda prosedürel CanvasTexture yedeğine düşer.
+ */
+export function getRealPaintingTexture(variant: PaintingVariant): THREE.Texture {
+  const cacheKey = `real_painting_${variant}`;
+  const cached = textureCache.get(cacheKey);
+  if (cached) return cached;
+
+  if (typeof window === 'undefined') {
+    return getPaintingTexture(variant);
+  }
+
+  if (!sharedTextureLoader) {
+    sharedTextureLoader = new THREE.TextureLoader();
+  }
+
+  const url = REAL_PAINTING_URLS[variant] ?? REAL_PAINTING_URLS.bosphorus;
+  const tex = sharedTextureLoader.load(
+    url,
+    (loaded) => {
+      loaded.needsUpdate = true;
+    },
+    undefined,
+    () => {
+      // Gerçek resim yüklenemezse prosedürel doku zaten yedektir
+    }
+  );
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  textureCache.set(cacheKey, tex);
+  return tex;
+}
 
 export function getPaintingTexture(variant: PaintingVariant): THREE.CanvasTexture {
   return createCachedCanvasTexture(`painting_${variant}`, 512, 384, (ctx, w, h) => {

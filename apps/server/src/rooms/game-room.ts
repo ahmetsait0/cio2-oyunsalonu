@@ -12,12 +12,21 @@ import {
   type PlayerSeatSeed,
 } from '@kafe101/okey-engine';
 import {
+  applyTavlaMove,
+  BEVERAGE_CATALOG,
   CAFE_PROPS,
+  chooseTavlaAiMove,
+  createInitialTavlaState,
+  getLegalTavlaMoves,
   OKEY_SEATS,
+  rollTavlaDice,
   SOCIAL_CONSTANTS,
   SURFACE_SLOTS,
+  TAVLA_SEATS,
+  TAVLA_TABLE_POS,
   TEA_STATIONS,
   type BasicAck,
+  type BeverageType,
   type ClientToServerEvents,
   type HeldItemKind,
   type HeldItemRef,
@@ -30,6 +39,10 @@ import {
   type RoomPublicState,
   type ServerToClientEvents,
   type SurfaceSlotSpec,
+  type TavlaColor,
+  type TavlaGameState,
+  type TavlaMove,
+  type TavlaPublicState,
   type TeaCupState,
   type TeapotBrewStatus,
   type WorldPropsState,
@@ -37,8 +50,10 @@ import {
 
 export interface GameRoomTimingOptions {
   turnTimeoutMs?: number;
+  turnWarningRepeatMs?: number;
   disconnectedTurnTimeoutMs?: number;
   botStepMs?: number;
+  tavlaBotStepMs?: number;
   diceSettleMs?: number;
   poseBroadcastMs?: number;
   brewDurationMs?: number;
@@ -55,6 +70,7 @@ interface RoomPlayerRecord {
   connected: boolean;
   leftPermanently: boolean;
   seatIndex: PlayerSeatIndex | null;
+  tavlaSeat: 0 | 1 | null;
   isPhysicallySeated: boolean;
   posture: PlayerPosture;
   actionState: PlayerActionState;
@@ -69,6 +85,7 @@ interface RoomPlayerRecord {
   lastWaveAtMs: number;
   lastEmoteAtMs: number;
   lastDoorAtMs: number;
+  lastChatAtMs: number;
   poseDirty: boolean;
 }
 
@@ -109,6 +126,7 @@ function createInitialWorldProps(): WorldPropsState {
         surfaceSlotId: 'counter_glass_0',
         fillLevel: 0,
         temperature: 24,
+        beverage: 'tea',
       },
       {
         id: 'glass_1',
@@ -117,6 +135,7 @@ function createInitialWorldProps(): WorldPropsState {
         surfaceSlotId: 'counter_glass_1',
         fillLevel: 0,
         temperature: 24,
+        beverage: 'tea',
       },
       {
         id: 'glass_2',
@@ -125,6 +144,7 @@ function createInitialWorldProps(): WorldPropsState {
         surfaceSlotId: 'counter_glass_2',
         fillLevel: 0,
         temperature: 24,
+        beverage: 'tea',
       },
       {
         id: 'glass_3',
@@ -133,6 +153,7 @@ function createInitialWorldProps(): WorldPropsState {
         surfaceSlotId: 'counter_glass_3',
         fillLevel: 0,
         temperature: 24,
+        beverage: 'tea',
       },
     ],
   };
@@ -211,13 +232,22 @@ export class GameRoom {
   private diceRolling = false;
   private diceNonce = 0;
   private turnDeadlineMs: number | null = null;
+  private turnOverdueSinceMs: number | null = null;
   private lastActionLog: string | undefined;
+
+  private readonly tavlaSeats: { white: string | null; black: string | null } = {
+    white: null,
+    black: null,
+  };
+  private tavlaState: TavlaGameState | null = null;
 
   private poseTimer: ReturnType<typeof setInterval> | null = null;
   private teaTimer: ReturnType<typeof setInterval> | null = null;
   private turnTimer: ReturnType<typeof setTimeout> | null = null;
+  private turnWarningTimer: ReturnType<typeof setInterval> | null = null;
   private botTimer: ReturnType<typeof setTimeout> | null = null;
   private diceTimer: ReturnType<typeof setTimeout> | null = null;
+  private tavlaBotTimer: ReturnType<typeof setTimeout> | null = null;
   private avatarCounter = 0;
   private destroyed = false;
 
@@ -232,8 +262,10 @@ export class GameRoom {
     this.io = io;
     this.timing = {
       turnTimeoutMs: timing?.turnTimeoutMs ?? 45_000,
+      turnWarningRepeatMs: timing?.turnWarningRepeatMs ?? 10_000,
       disconnectedTurnTimeoutMs: timing?.disconnectedTurnTimeoutMs ?? 15_000,
       botStepMs: timing?.botStepMs ?? 650,
+      tavlaBotStepMs: timing?.tavlaBotStepMs ?? 700,
       diceSettleMs: timing?.diceSettleMs ?? 1100,
       poseBroadcastMs: timing?.poseBroadcastMs ?? 50,
       brewDurationMs: timing?.brewDurationMs ?? SOCIAL_CONSTANTS.brewDurationMs,
@@ -267,6 +299,7 @@ export class GameRoom {
       connected: true,
       leftPermanently: false,
       seatIndex: null,
+      tavlaSeat: null,
       isPhysicallySeated: false,
       posture: 'STANDING',
       actionState: 'idle',
@@ -281,6 +314,7 @@ export class GameRoom {
       lastWaveAtMs: 0,
       lastEmoteAtMs: 0,
       lastDoorAtMs: 0,
+      lastChatAtMs: 0,
       poseDirty: true,
     };
   }
@@ -461,6 +495,9 @@ export class GameRoom {
       }
     }
 
+    // Tavla koltuğunu bırak
+    this.releaseTavlaSeat(player);
+
     // Sıra düşen oyuncudaysa daha kısa bir timeout kur
     if (
       this.gameState?.phase === 'PLAYING' &&
@@ -478,6 +515,7 @@ export class GameRoom {
     if (!player) return;
 
     this.releaseHeldItemSafe(player);
+    this.releaseTavlaSeat(player);
 
     if (!this.gameState && player.seatIndex !== null) {
       this.seatOwners[player.seatIndex] = null;
@@ -527,6 +565,10 @@ export class GameRoom {
       // Oturan oyuncu pozisyon ışınlayamaz; koltuk koordinatına kilitli kalır
       const spec = OKEY_SEATS[player.seatIndex]!;
       player.position = [spec.chairPosition[0], 0.5, spec.chairPosition[2]];
+      player.actionState = 'sitting';
+    } else if (player.tavlaSeat !== null) {
+      const tSpec = TAVLA_SEATS[player.tavlaSeat]!;
+      player.position = [tSpec.chairPosition[0], 0.5, tSpec.chairPosition[2]];
       player.actionState = 'sitting';
     } else {
       player.position = [
@@ -1007,6 +1049,7 @@ export class GameRoom {
     }
 
     targetGlass.fillLevel = 1;
+    targetGlass.beverage = 'tea';
     targetGlass.temperature = Math.max(45, teapot.temperature - 5);
     teapot.waterLevel = Math.max(0, teapot.waterLevel - 20);
     teapot.pouringUntilMs = Date.now() + SOCIAL_CONSTANTS.pourDurationMs;
@@ -1224,6 +1267,368 @@ export class GameRoom {
       timestampMs: now,
     });
     return { ok: true };
+  }
+
+  /**
+   * Gezen Çaycı Hüseyin Usta üzerinden sıcak içecek siparişi (Çay, Portakal/Kivi/Muz Oralet, Kuşburnu, Ihlamur).
+   */
+  public orderBeverage(playerId: string, beverage: BeverageType): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, error: 'Oyuncu odada değil.' };
+
+    const meta = BEVERAGE_CATALOG[beverage];
+    if (!meta) return { ok: false, error: 'Geçersiz içecek seçimi.' };
+
+    let targetGlass: TeaCupState | undefined;
+    let targetSlotId: string | null = null;
+
+    if (player.isPhysicallySeated && player.seatIndex !== null) {
+      targetSlotId = `okey_coaster_${player.seatIndex}`;
+      targetGlass = this.props.glasses.find(
+        (g) => g.location === 'surface' && g.surfaceSlotId === targetSlotId
+      );
+    } else if (player.tavlaSeat !== null) {
+      targetSlotId = 'side_north_0';
+      targetGlass = this.props.glasses.find(
+        (g) => g.location === 'surface' && g.surfaceSlotId === targetSlotId
+      );
+    } else if (player.heldItem?.kind === 'tea_glass') {
+      targetGlass = this.props.glasses.find((g) => g.id === player.heldItem?.id);
+    }
+
+    if (!targetGlass) {
+      targetGlass =
+        this.props.glasses.find((g) => g.location !== 'held' && g.fillLevel <= 0.05) ??
+        this.props.glasses.find((g) => g.location === 'counter') ??
+        this.props.glasses.find((g) => g.location !== 'held');
+    }
+
+    if (!targetGlass) {
+      return { ok: false, error: 'Şu an boş bardak kalmadı — lütfen bir bardağı bırakın.' };
+    }
+
+    targetGlass.beverage = beverage;
+    targetGlass.fillLevel = 1;
+    targetGlass.temperature = 92;
+
+    if (targetSlotId) {
+      // Eski konumunu hedef bardak altlığına taşı
+      targetGlass.location = 'surface';
+      targetGlass.holderId = null;
+      targetGlass.surfaceSlotId = targetSlotId;
+    } else if (player.heldItem === null) {
+      targetGlass.location = 'held';
+      targetGlass.holderId = player.playerId;
+      targetGlass.surfaceSlotId = null;
+      player.heldItem = { kind: 'tea_glass', id: targetGlass.id };
+      if (!player.isPhysicallySeated && player.tavlaSeat === null) {
+        player.actionState = 'holding_item';
+        player.poseDirty = true;
+      }
+    } else if (targetGlass.location !== 'held') {
+      const slot = this.findFreeSlotNear(player.position, 20);
+      if (slot) {
+        targetGlass.location = slot.surface === 'counter' ? 'counter' : 'surface';
+        targetGlass.surfaceSlotId = slot.id;
+      }
+    }
+
+    const pos = this.getGlassWorldPosition(targetGlass);
+    this.io.to(this.roomCode).emit('tea:waiter_served', {
+      targetPlayerId: player.playerId,
+      targetName: player.displayName,
+      beverage,
+      glassId: targetGlass.id,
+      position: pos,
+    });
+    this.io.to(this.roomCode).emit('chat:message', {
+      id: `waiter_${crypto.randomUUID().slice(0, 8)}`,
+      senderId: 'npc_waiter',
+      senderName: 'Çaycı Hüseyin Usta',
+      text: `${meta.emoji} Buyur ${player.displayName} abim, sıcacık ${meta.label} geldi! Afiyet olsun.`,
+      kind: 'waiter',
+      timestampMs: Date.now(),
+    });
+    this.broadcastPropsState();
+    this.broadcastRoomState();
+    return { ok: true };
+  }
+
+  /**
+   * Oda içi canlı sohbet mesajı yayını (spam önlemeli).
+   */
+  public sendChatMessage(playerId: string, text: string): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, error: 'Oyuncu odada değil.' };
+
+    const clean = text.trim();
+    if (!clean) return { ok: false, error: 'Boş mesaj gönderilemez.' };
+
+    const now = Date.now();
+    if (now - player.lastChatAtMs < 600) {
+      return { ok: false, error: 'Çok hızlı mesaj gönderiyorsunuz.' };
+    }
+    player.lastChatAtMs = now;
+
+    this.io.to(this.roomCode).emit('chat:message', {
+      id: `msg_${crypto.randomUUID().slice(0, 8)}`,
+      senderId: player.playerId,
+      senderName: player.displayName,
+      text: clean,
+      kind: 'player',
+      timestampMs: now,
+    });
+    return { ok: true };
+  }
+
+  // === YAN MASA: AUTHORITATIVE TÜRK TAVLASI ===
+
+  public getTavlaPublicState(): TavlaPublicState | null {
+    const whiteId = this.tavlaSeats.white;
+    const blackId = this.tavlaSeats.black;
+    const whiteName = whiteId ? this.players.get(whiteId)?.displayName ?? 'Beyaz' : null;
+    const blackName = blackId
+      ? this.players.get(blackId)?.displayName ?? 'Siyah'
+      : this.tavlaState?.vsBot
+        ? this.tavlaState.blackName
+        : null;
+
+    if (!this.tavlaState) {
+      if (!whiteId && !blackId) return null;
+      return {
+        phase: 'WAITING',
+        turn: 'white',
+        dice: null,
+        remainingDice: [],
+        points: createInitialTavlaState().points,
+        bar: { white: 0, black: 0 },
+        borneOff: { white: 0, black: 0 },
+        winner: null,
+        winPoints: 0,
+        score: { white: 0, black: 0 },
+        whiteName: whiteName ?? 'Beyaz Bekleniyor...',
+        blackName: blackName ?? 'Rakip / Bot Bekleniyor...',
+        vsBot: false,
+        lastLog: 'İkinci oyuncu veya "Bot ile Başla" bekleniyor...',
+        seats: { ...this.tavlaSeats },
+        seatNames: { white: whiteName, black: blackName },
+        legalMoves: [],
+      };
+    }
+
+    return {
+      ...this.tavlaState,
+      seats: { ...this.tavlaSeats },
+      seatNames: { white: whiteName, black: blackName },
+      legalMoves: getLegalTavlaMoves(this.tavlaState),
+    };
+  }
+
+  private releaseTavlaSeat(player: RoomPlayerRecord): void {
+    let changed = false;
+    if (this.tavlaSeats.white === player.playerId) {
+      this.tavlaSeats.white = null;
+      changed = true;
+    }
+    if (this.tavlaSeats.black === player.playerId) {
+      this.tavlaSeats.black = null;
+      changed = true;
+    }
+    if (player.tavlaSeat !== null) {
+      player.tavlaSeat = null;
+      changed = true;
+    }
+    if (!this.tavlaSeats.white && !this.tavlaSeats.black) {
+      if (this.tavlaBotTimer) {
+        clearTimeout(this.tavlaBotTimer);
+        this.tavlaBotTimer = null;
+      }
+      this.tavlaState = null;
+    }
+    if (changed) {
+      this.broadcastTavlaState();
+    }
+  }
+
+  public tavlaSit(playerId: string, seatIndex: 0 | 1): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, error: 'Oyuncu odada değil.' };
+
+    const color: TavlaColor = seatIndex === 0 ? 'white' : 'black';
+    const currentOwner = this.tavlaSeats[color];
+    if (currentOwner && currentOwner !== playerId) {
+      return { ok: false, error: 'Bu tavla sandalyesi dolu.' };
+    }
+
+    if (player.isPhysicallySeated) {
+      player.isPhysicallySeated = false;
+      player.posture = 'STANDING';
+    }
+
+    // Diğer tavla koltuğundaysa bırak
+    if (color === 'white' && this.tavlaSeats.black === playerId) {
+      this.tavlaSeats.black = null;
+    }
+    if (color === 'black' && this.tavlaSeats.white === playerId) {
+      this.tavlaSeats.white = null;
+    }
+
+    this.tavlaSeats[color] = playerId;
+    player.tavlaSeat = seatIndex;
+    const tSpec = TAVLA_SEATS[seatIndex]!;
+    player.position = [tSpec.chairPosition[0], 0.5, tSpec.chairPosition[2]];
+    player.posture = 'SEATED';
+    player.actionState = 'sitting';
+    player.poseDirty = true;
+
+    // İki gerçek oyuncu oturduysa oyunu hemen başlat
+    if (this.tavlaSeats.white && this.tavlaSeats.black && !this.tavlaState) {
+      const wName = this.players.get(this.tavlaSeats.white)?.displayName ?? 'Beyaz';
+      const bName = this.players.get(this.tavlaSeats.black)?.displayName ?? 'Siyah';
+      this.tavlaState = createInitialTavlaState(wName, bName, false);
+    }
+
+    this.broadcastRoomState();
+    this.broadcastTavlaState();
+    return { ok: true };
+  }
+
+  public tavlaStand(playerId: string): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, error: 'Oyuncu odada değil.' };
+    if (player.tavlaSeat !== null) {
+      const tSpec = TAVLA_SEATS[player.tavlaSeat]!;
+      player.position = [tSpec.standUpPosition[0], 0, tSpec.standUpPosition[2]];
+      player.posture = 'STANDING';
+      player.actionState = player.heldItem ? 'holding_item' : 'idle';
+      player.poseDirty = true;
+    }
+    this.releaseTavlaSeat(player);
+    this.broadcastRoomState();
+    return { ok: true };
+  }
+
+  public tavlaStartVsBot(playerId: string): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player || player.tavlaSeat === null) {
+      return { ok: false, error: 'Önce tavla masasına oturmalısınız.' };
+    }
+    if (this.tavlaSeats.white && this.tavlaSeats.black) {
+      return { ok: false, error: 'Masada zaten iki gerçek oyuncu var.' };
+    }
+    const isWhiteHuman = player.tavlaSeat === 0;
+    this.tavlaState = createInitialTavlaState(
+      isWhiteHuman ? player.displayName : 'Tavla Ustası Bot',
+      isWhiteHuman ? 'Tavla Ustası Bot' : player.displayName,
+      true
+    );
+    this.broadcastTavlaState();
+    this.scheduleTavlaBotIfNeeded();
+    return { ok: true };
+  }
+
+  public tavlaRollDice(playerId: string): BasicAck {
+    if (!this.tavlaState || this.tavlaState.phase !== 'ROLLING') {
+      return { ok: false, error: 'Şu an zar atılamaz.' };
+    }
+    const expectedId = this.tavlaSeats[this.tavlaState.turn];
+    if (expectedId !== playerId) {
+      return { ok: false, error: 'Zar sırası sizde değil.' };
+    }
+
+    const pos: [number, number, number] = [TAVLA_TABLE_POS[0], 0.85, TAVLA_TABLE_POS[2]];
+    this.tavlaState = rollTavlaDice(this.tavlaState);
+    this.io.to(this.roomCode).emit('chat:message', {
+      id: `tavla_${crypto.randomUUID().slice(0, 8)}`,
+      senderId: 'system',
+      senderName: 'Tavla Masası',
+      text: `🎲 ${this.tavlaState.lastLog}`,
+      kind: 'system',
+      timestampMs: pos ? Date.now() : Date.now(),
+    });
+    this.broadcastTavlaState();
+    this.scheduleTavlaBotIfNeeded();
+    return { ok: true };
+  }
+
+  public tavlaMove(playerId: string, move: TavlaMove): BasicAck {
+    if (!this.tavlaState || this.tavlaState.phase !== 'MOVING') {
+      return { ok: false, error: 'Önce zar atmalısınız.' };
+    }
+    const expectedId = this.tavlaSeats[this.tavlaState.turn];
+    if (expectedId !== playerId) {
+      return { ok: false, error: 'Hamle sırası sizde değil.' };
+    }
+
+    const res = applyTavlaMove(this.tavlaState, move);
+    if (!res.ok) return { ok: false, error: res.error };
+
+    this.tavlaState = res.state;
+    this.broadcastTavlaState();
+    this.scheduleTavlaBotIfNeeded();
+    return { ok: true };
+  }
+
+  public tavlaNewGame(playerId: string): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player || player.tavlaSeat === null) {
+      return { ok: false, error: 'Önce tavla masasına oturmalısınız.' };
+    }
+    const prevScore = this.tavlaState?.score ?? { white: 0, black: 0 };
+    const bothHumans = Boolean(this.tavlaSeats.white && this.tavlaSeats.black);
+    const wName = this.tavlaSeats.white
+      ? this.players.get(this.tavlaSeats.white)?.displayName ?? 'Beyaz'
+      : 'Tavla Ustası Bot';
+    const bName = this.tavlaSeats.black
+      ? this.players.get(this.tavlaSeats.black)?.displayName ?? 'Siyah'
+      : 'Tavla Ustası Bot';
+
+    this.tavlaState = createInitialTavlaState(wName, bName, !bothHumans, prevScore);
+    this.broadcastTavlaState();
+    this.scheduleTavlaBotIfNeeded();
+    return { ok: true };
+  }
+
+  private scheduleTavlaBotIfNeeded(): void {
+    if (this.tavlaBotTimer) {
+      clearTimeout(this.tavlaBotTimer);
+      this.tavlaBotTimer = null;
+    }
+    if (this.destroyed || !this.tavlaState || !this.tavlaState.vsBot) return;
+    if (this.tavlaState.phase === 'GAME_END' || this.tavlaState.phase === 'WAITING') return;
+
+    const currentSeatOwner = this.tavlaSeats[this.tavlaState.turn];
+    if (currentSeatOwner !== null) return; // Sıra insanda
+
+    this.tavlaBotTimer = setTimeout(() => {
+      this.tavlaBotTimer = null;
+      if (this.destroyed || !this.tavlaState || !this.tavlaState.vsBot) return;
+      if (this.tavlaSeats[this.tavlaState.turn] !== null) return;
+
+      if (this.tavlaState.phase === 'ROLLING') {
+        this.tavlaState = rollTavlaDice(this.tavlaState);
+        this.broadcastTavlaState();
+        this.scheduleTavlaBotIfNeeded();
+        return;
+      }
+
+      if (this.tavlaState.phase === 'MOVING') {
+        const aiMove = chooseTavlaAiMove(this.tavlaState);
+        if (aiMove) {
+          const res = applyTavlaMove(this.tavlaState, aiMove);
+          if (res.ok) {
+            this.tavlaState = res.state;
+            this.broadcastTavlaState();
+            this.scheduleTavlaBotIfNeeded();
+          }
+        }
+      }
+    }, this.timing.tavlaBotStepMs);
+  }
+
+  public broadcastTavlaState(): void {
+    if (this.destroyed) return;
+    this.io.to(this.roomCode).emit('tavla:state', this.getTavlaPublicState());
   }
 
   private tickTeaSimulation(): void {
@@ -1555,6 +1960,10 @@ export class GameRoom {
       clearTimeout(this.turnTimer);
       this.turnTimer = null;
     }
+    if (this.turnWarningTimer) {
+      clearInterval(this.turnWarningTimer);
+      this.turnWarningTimer = null;
+    }
     if (this.botTimer) {
       clearTimeout(this.botTimer);
       this.botTimer = null;
@@ -1563,6 +1972,7 @@ export class GameRoom {
       clearTimeout(this.diceTimer);
       this.diceTimer = null;
     }
+    this.turnOverdueSinceMs = null;
   }
 
   private scheduleTurnOrBot(): void {
@@ -1570,10 +1980,15 @@ export class GameRoom {
       clearTimeout(this.turnTimer);
       this.turnTimer = null;
     }
+    if (this.turnWarningTimer) {
+      clearInterval(this.turnWarningTimer);
+      this.turnWarningTimer = null;
+    }
     if (this.botTimer) {
       clearTimeout(this.botTimer);
       this.botTimer = null;
     }
+    this.turnOverdueSinceMs = null;
 
     if (this.destroyed || !this.gameState || this.gameState.phase !== 'PLAYING' || !this.gameState.turn) {
       this.turnDeadlineMs = null;
@@ -1631,8 +2046,9 @@ export class GameRoom {
   }
 
   /**
-   * Masa başından ayrılan veya bağlantısı kesilen oyuncunun süresini doldurması halinde
-   * oyunun kilitlenmemesi için SAFE_FALLBACK ile güvenli taş çekip atar.
+   * Süresi dolan bağlı oyuncunun hamlesini otomatik atlamak yerine onun oynamasını bekler ve
+   * uyarı sesi (`okey:turn_warning`) gönderir; bağlantısız/odadan çıkmış koltuklarda ise
+   * oyunun kilitlenmemesi için SAFE_FALLBACK ile güvenli hamle uygular.
    */
   private executeHumanTurnTimeout(seat: PlayerSeatIndex): void {
     if (this.destroyed || !this.gameState || this.gameState.phase !== 'PLAYING' || !this.gameState.turn) {
@@ -1640,10 +2056,52 @@ export class GameRoom {
     }
     if (this.gameState.turn.activeSeat !== seat) return;
 
+    const activePlayer = this.gameState.players[seat];
+    const ownerRecord = this.players.get(activePlayer.playerId);
+
+    if (ownerRecord && ownerRecord.connected && !ownerRecord.leftPermanently) {
+      this.turnOverdueSinceMs = Date.now();
+      this.lastActionLog = `⏰ ${activePlayer.displayName} süresi doldu — oynaması bekleniyor!`;
+      this.io.to(this.roomCode).emit('okey:turn_warning', {
+        seat,
+        playerName: activePlayer.displayName,
+        overdueSec: 0,
+      });
+      this.broadcastRoomState();
+      this.broadcastSanitizedOkeySnapshots();
+
+      if (this.turnWarningTimer) {
+        clearInterval(this.turnWarningTimer);
+      }
+      this.turnWarningTimer = setInterval(() => {
+        if (
+          this.destroyed ||
+          !this.gameState ||
+          this.gameState.phase !== 'PLAYING' ||
+          this.gameState.turn?.activeSeat !== seat
+        ) {
+          if (this.turnWarningTimer) {
+            clearInterval(this.turnWarningTimer);
+            this.turnWarningTimer = null;
+          }
+          return;
+        }
+        const overdueSec = this.turnOverdueSinceMs
+          ? Math.max(1, Math.round((Date.now() - this.turnOverdueSinceMs) / 1000))
+          : 0;
+        this.io.to(this.roomCode).emit('okey:turn_warning', {
+          seat,
+          playerName: activePlayer.displayName,
+          overdueSec,
+        });
+      }, this.timing.turnWarningRepeatMs);
+      return;
+    }
+
     let current = this.gameState;
     const eventsAcc: DomainEvent[] = [];
 
-    // 2 adımda turu tamamla (gerekiyorsa ortadan çek / geri bırak, ardından en güvenli taşı at)
+    // Bağlantısız koltuk için 2 adımda güvenli hamleyle oyunu kilitlenmekten kurtar
     for (let step = 0; step < 3; step += 1) {
       if (current.phase !== 'PLAYING' || current.turn?.activeSeat !== seat) break;
       const action = decideBotAction(current, seat, 'SAFE_FALLBACK', Date.now());
@@ -1656,7 +2114,7 @@ export class GameRoom {
 
     this.gameState = current;
     const playerName = current.players[seat].displayName;
-    this.lastActionLog = `${playerName} süresi doldu — otomatik hamle yapıldı.`;
+    this.lastActionLog = `${playerName} bağlantısı kesik — otomatik hamle yapıldı.`;
     this.emitPenaltyNotices(eventsAcc);
 
     this.scheduleTurnOrBot();
@@ -1713,6 +2171,10 @@ export class GameRoom {
     if (this.teaTimer) {
       clearInterval(this.teaTimer);
       this.teaTimer = null;
+    }
+    if (this.tavlaBotTimer) {
+      clearTimeout(this.tavlaBotTimer);
+      this.tavlaBotTimer = null;
     }
     this.clearGameTimers();
   }

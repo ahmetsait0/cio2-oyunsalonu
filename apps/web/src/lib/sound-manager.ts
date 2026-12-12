@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CAFE_PROPS, TEA_STATIONS } from '@kafe101/shared';
+import { AMBIENT_NPC_TABLE_POS, CAFE_PROPS, TEA_STATIONS } from '@kafe101/shared';
 
 export type SoundEffectId =
   | 'tile_clack'
@@ -13,7 +13,10 @@ export type SoundEffectId =
   | 'slap'
   | 'emote_pop'
   | 'pickup'
-  | 'place';
+  | 'place'
+  | 'turn_warning'
+  | 'chat_msg'
+  | 'tavla_move';
 
 export type AmbientLoopId = 'stove_crackle' | 'teapot_boil' | 'cafe_ambience';
 export type SoundAssetId = SoundEffectId | AmbientLoopId;
@@ -49,6 +52,7 @@ class CafeSoundManager {
   private boilLoop: LoopingSourceHandle | null = null;
   private ambienceLoop: LoopingSourceHandle | null = null;
   private crackleTimer: ReturnType<typeof setInterval> | null = null;
+  private hallAmbienceTimer: ReturnType<typeof setInterval> | null = null;
 
   private muted = false;
   private masterVolume = 0.8;
@@ -207,6 +211,28 @@ class CafeSoundManager {
         ]);
       }
     }, 340);
+
+    // Kahvehane salonu canlı ortam sesleri: çay ocağı kaşık/bardak şıkırtısı & yan masa okey taşı tıkırtısı
+    this.hallAmbienceTimer = setInterval(() => {
+      if (!this.ambienceActive || this.muted || !this.ctx || this.ctx.state !== 'running') return;
+      if (this.ambientVolume <= 0.02) return;
+      const roll = Math.random();
+      if (roll < 0.35) {
+        this.playAmbientEvent('glass_clink', TEA_STATIONS.counterTeapotPos, 0.24 * this.ambientVolume);
+      } else if (roll < 0.72) {
+        this.playAmbientEvent(
+          'tile_clack',
+          [AMBIENT_NPC_TABLE_POS[0], 0.8, AMBIENT_NPC_TABLE_POS[2]],
+          0.22 * this.ambientVolume
+        );
+      } else {
+        this.playChatterMurmurBurst([
+          AMBIENT_NPC_TABLE_POS[0] + (Math.random() - 0.5) * 0.8,
+          1.35,
+          AMBIENT_NPC_TABLE_POS[2] + (Math.random() - 0.5) * 0.8,
+        ]);
+      }
+    }, 2600);
   }
 
   public stopAmbience(): void {
@@ -214,6 +240,10 @@ class CafeSoundManager {
     if (this.crackleTimer) {
       clearInterval(this.crackleTimer);
       this.crackleTimer = null;
+    }
+    if (this.hallAmbienceTimer) {
+      clearInterval(this.hallAmbienceTimer);
+      this.hallAmbienceTimer = null;
     }
     this.stoveLoop?.stop();
     this.stoveLoop = null;
@@ -309,7 +339,57 @@ class CafeSoundManager {
       case 'place':
         this.synthPickupOrPlace(ctx, out, now, false);
         break;
+      case 'turn_warning':
+        this.synthTurnWarning(ctx, out, now);
+        break;
+      case 'chat_msg':
+        this.synthChatMsg(ctx, out, now);
+        break;
+      case 'tavla_move':
+        this.synthTavlaMove(ctx, out, now);
+        break;
     }
+  }
+
+  private playAmbientEvent(
+    id: 'glass_clink' | 'tile_clack',
+    pos: readonly [number, number, number],
+    volume: number
+  ): void {
+    this.play(id, pos, volume);
+  }
+
+  private playChatterMurmurBurst(pos: readonly [number, number, number]): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.pinkNoiseBuffer || !this.masterGain) return;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.pinkNoiseBuffer;
+
+    // İnsan sesi formanti benzeri yumuşak kahvehane uğultusu
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(280 + Math.random() * 240, now);
+    bp.frequency.linearRampToValueAtTime(340 + Math.random() * 260, now + 0.55);
+    bp.Q.value = 3.6;
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(0.075, now + 0.14);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
+
+    const panner = this.createPanner(ctx, pos);
+    src.connect(bp);
+    bp.connect(env);
+    env.connect(panner);
+    panner.connect(this.ambientGain ?? this.masterGain);
+    src.onended = () => {
+      src.disconnect();
+      bp.disconnect();
+      env.disconnect();
+      panner.disconnect();
+    };
+    src.start(now, Math.random() * 1.5, 0.75);
   }
 
   private async preloadAsset(id: SoundAssetId, url: string): Promise<void> {
@@ -571,16 +651,25 @@ class CafeSoundManager {
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.value = 420;
-    filter.Q.value = 0.55;
+    filter.frequency.value = 380;
+    filter.Q.value = 0.65;
+
+    // Hafif nefes alan kahvehane uğultusu modülasyonu
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 0.22;
+    const lfoGain = ctx.createGain();
+    lfoGain.gain.value = 110;
+    lfo.connect(lfoGain);
+    lfoGain.connect(filter.frequency);
 
     const gain = ctx.createGain();
-    gain.gain.value = 0.032;
+    gain.gain.value = 0.068;
 
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.ambientGain ?? this.masterGain!);
     src.start();
+    lfo.start();
 
     return {
       gain,
@@ -588,10 +677,13 @@ class CafeSoundManager {
       stop: () => {
         try {
           src.stop();
+          lfo.stop();
         } catch {
           // ignore
         }
         src.disconnect();
+        lfo.disconnect();
+        lfoGain.disconnect();
         filter.disconnect();
         gain.disconnect();
       },
@@ -882,6 +974,60 @@ class CafeSoundManager {
     g.connect(out);
     osc.start(now);
     osc.stop(now + 0.09);
+  }
+
+  private synthTurnWarning(ctx: AudioContext, out: GainNode, now: number): void {
+    // Dikkat çekici sıcak kahvehane zili / çift uyarı tonu
+    const notes = [880, 1174.66];
+    notes.forEach((freq, idx) => {
+      const start = now + idx * 0.14;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.28, start + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.34);
+
+      osc.connect(g);
+      g.connect(out);
+      osc.start(start);
+      osc.stop(start + 0.36);
+    });
+  }
+
+  private synthChatMsg(ctx: AudioContext, out: GainNode, now: number): void {
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(640, now);
+    osc.frequency.exponentialRampToValueAtTime(880, now + 0.06);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.09, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+    osc.connect(g);
+    g.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.1);
+  }
+
+  private synthTavlaMove(ctx: AudioContext, out: GainNode, now: number): void {
+    // Ahşap tavla pulunun tahtaya oturma sesi
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(480, now);
+    osc.frequency.exponentialRampToValueAtTime(160, now + 0.045);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.32, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+
+    osc.connect(g);
+    g.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.07);
   }
 }
 

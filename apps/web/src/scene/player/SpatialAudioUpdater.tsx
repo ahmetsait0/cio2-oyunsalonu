@@ -120,7 +120,14 @@ export function SpatialAudioUpdater() {
       const mp = useMultiplayerStore.getState();
       const social = useSocialStore.getState();
 
-      if (!cafe.hasEnteredCafe || cafe.isPaused || cafe.scorepadOpen) return;
+      if (
+        !cafe.hasEnteredCafe ||
+        cafe.isPaused ||
+        cafe.scorepadOpen ||
+        social.beverageMenuOpen
+      ) {
+        return;
+      }
 
       // WebRTC sesli sohbet (sadece multiplayer)
       if (mp.playMode === 'multiplayer') {
@@ -152,15 +159,20 @@ export function SpatialAudioUpdater() {
         return;
       }
       if (e.code === 'KeyT' && cafe.posture === 'SEATED') {
-        if (cafe.activeSeatIndex !== null) {
-          const coasterId = `okey_coaster_${cafe.activeSeatIndex}`;
+        const slotId =
+          cafe.activeTable === 'tavla'
+            ? 'side_north_0'
+            : cafe.activeSeatIndex !== null
+              ? `okey_coaster_${cafe.activeSeatIndex}`
+              : null;
+        if (slotId) {
           const coasterGlass = social.props.glasses.find(
-            (g) => g.location === 'surface' && g.surfaceSlotId === coasterId && g.fillLevel > 0.01
+            (g) => g.location === 'surface' && g.surfaceSlotId === slotId && g.fillLevel > 0.01
           );
           if (coasterGlass) {
             social.sipTea(mp.playMode, coasterGlass.id);
           } else {
-            cafe.showToast('Önündeki bardak altlığında dolu çay yok.');
+            cafe.showToast('Önündeki bardak altlığında dolu içecek yok.');
           }
         }
         return;

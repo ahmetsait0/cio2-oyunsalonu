@@ -569,7 +569,11 @@ function InteractiveTeaGlass({ glass }: { glass: TeaCupState }) {
         <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
       <group userData={{ interactableId: interactId }}>
-        <TeaGlassProcedural fillLevel={glass.fillLevel} isHot={glass.temperature > 55} />
+        <TeaGlassProcedural
+          fillLevel={glass.fillLevel}
+          isHot={glass.temperature > 55}
+          beverage={glass.beverage}
+        />
       </group>
       {isPouringHere && <PourStreamVisual position={[0, 0, 0]} />}
     </group>

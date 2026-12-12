@@ -13,9 +13,12 @@ interface CafeStoreState {
   isPaused: boolean;
   isPointerLocked: boolean;
   posture: PlayerPosture;
+  activeTable: 'none' | 'okey' | 'tavla';
   activeSeatIndex: PlayerSeatIndex | null;
+  activeTavlaSeat: 0 | 1 | null;
   doorOpen: boolean;
   scorepadOpen: boolean;
+  chatInputFocused: boolean;
   hoveredPrompt: InteractionPrompt | null;
   toast: ToastNotice | null;
 
@@ -26,7 +29,9 @@ interface CafeStoreState {
   setPointerLocked: (locked: boolean) => void;
   setScorepadOpen: (open: boolean) => void;
   toggleScorepad: () => void;
+  setChatInputFocused: (focused: boolean) => void;
   startSitTransition: (seatIndex: PlayerSeatIndex) => void;
+  startTavlaSitTransition: (seatIndex: 0 | 1) => void;
   finishSitTransition: () => void;
   startStandTransition: () => void;
   finishStandTransition: () => void;
@@ -44,9 +49,12 @@ export const useCafeStore = create<CafeStoreState>((set, get) => ({
   isPaused: true,
   isPointerLocked: false,
   posture: 'STANDING',
+  activeTable: 'none',
   activeSeatIndex: null,
+  activeTavlaSeat: null,
   doorOpen: false,
   scorepadOpen: false,
+  chatInputFocused: false,
   hoveredPrompt: null,
   toast: null,
 
@@ -92,12 +100,29 @@ export const useCafeStore = create<CafeStoreState>((set, get) => ({
 
   toggleScorepad: () => set((s) => ({ scorepadOpen: !s.scorepadOpen })),
 
+  setChatInputFocused: (chatInputFocused) => set({ chatInputFocused }),
+
   startSitTransition: (seatIndex) => {
     const current = get().posture;
     if (current !== 'STANDING') return;
     set({
       posture: 'TRANSITIONING_TO_SEAT',
+      activeTable: 'okey',
       activeSeatIndex: seatIndex,
+      activeTavlaSeat: null,
+      hoveredPrompt: null,
+      isPaused: false,
+    });
+  },
+
+  startTavlaSitTransition: (seatIndex) => {
+    const current = get().posture;
+    if (current !== 'STANDING') return;
+    set({
+      posture: 'TRANSITIONING_TO_SEAT',
+      activeTable: 'tavla',
+      activeSeatIndex: null,
+      activeTavlaSeat: seatIndex,
       hoveredPrompt: null,
       isPaused: false,
     });
@@ -120,7 +145,9 @@ export const useCafeStore = create<CafeStoreState>((set, get) => ({
     if (get().posture !== 'TRANSITIONING_TO_STAND') return;
     set({
       posture: 'STANDING',
+      activeTable: 'none',
       activeSeatIndex: null,
+      activeTavlaSeat: null,
     });
   },
 

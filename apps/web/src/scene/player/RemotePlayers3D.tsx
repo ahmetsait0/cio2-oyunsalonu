@@ -151,7 +151,8 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
     const isWaving = Boolean(anim && nowPerf < anim.waveUntilMs) || pose.actionState === 'waving';
     const isSlapAttacking = Boolean(anim && nowPerf < anim.slapAttackUntilMs);
     const isSlapHit = Boolean(anim && nowPerf < anim.slapHitUntilMs);
-    const isSipping = Boolean(anim && nowPerf < anim.sipUntilMs);
+    const isSipping =
+      Boolean(anim && nowPerf < anim.sipUntilMs) || pose.actionState === 'sipping';
     const hasHeld = player.heldItem !== null;
 
     if (seatedLegsRef.current && standingLegsRef.current && bodyPostureRef.current) {
@@ -256,8 +257,11 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
         rightArmRef.current.rotation.x = -2.65;
         rightArmRef.current.rotation.z = -0.35 + Math.sin(t * 13) * 0.35;
       } else if (isSipping) {
-        rightArmRef.current.rotation.x = -1.95;
-        rightArmRef.current.rotation.z = 0.28;
+        rightArmRef.current.rotation.x = -2.05;
+        rightArmRef.current.rotation.z = 0.34;
+        if (headRef.current) {
+          headRef.current.rotation.x = 0.18;
+        }
       }
     }
 
@@ -369,6 +373,7 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
                 <TeaGlassProcedural
                   fillLevel={heldGlass.fillLevel}
                   isHot={heldGlass.temperature > 55}
+                  beverage={heldGlass.beverage}
                 />
               </group>
             )}

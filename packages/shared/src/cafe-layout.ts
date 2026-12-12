@@ -203,7 +203,7 @@ export const SURFACE_SLOTS: readonly SurfaceSlotSpec[] = [
     position: [-0.56, 0.768, 0.52],
     seatIndex: 3,
   },
-  // Yan masalar (Tavla ve Gazete masası)
+  // Yan masalar (Tavla ve NPC Kahvehane Masası)
   {
     id: 'side_north_0',
     surface: 'side_north',
@@ -213,9 +213,139 @@ export const SURFACE_SLOTS: readonly SurfaceSlotSpec[] = [
   {
     id: 'side_south_0',
     surface: 'side_south',
-    label: 'Gazete Masası',
-    position: [4.17, 0.76, 2.91],
+    label: 'Arka Kahvehane Masası',
+    position: [4.07, 0.768, 3.07],
   },
+] as const;
+
+export type BeverageKey =
+  | 'tea'
+  | 'oralet_orange'
+  | 'oralet_kiwi'
+  | 'oralet_banana'
+  | 'kusburnu'
+  | 'ihlamur';
+
+export interface BeverageCatalogItem {
+  readonly id: BeverageKey;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly emoji: string;
+  readonly color: string;
+  readonly emissive: string;
+  readonly opacity: number;
+}
+
+export const BEVERAGE_CATALOG: Record<BeverageKey, BeverageCatalogItem> = {
+  tea: {
+    id: 'tea',
+    label: 'Demli Çay',
+    shortLabel: 'Çay',
+    emoji: '☕',
+    color: '#8a1a0d',
+    emissive: '#3b0803',
+    opacity: 0.92,
+  },
+  oralet_orange: {
+    id: 'oralet_orange',
+    label: 'Portakallı Oralet',
+    shortLabel: 'Portakal Oralet',
+    emoji: '🍊',
+    color: '#ea580c',
+    emissive: '#7c2d12',
+    opacity: 0.88,
+  },
+  oralet_kiwi: {
+    id: 'oralet_kiwi',
+    label: 'Kivili Oralet',
+    shortLabel: 'Kivi Oralet',
+    emoji: '🥝',
+    color: '#22c55e',
+    emissive: '#14532d',
+    opacity: 0.86,
+  },
+  oralet_banana: {
+    id: 'oralet_banana',
+    label: 'Muzlu Oralet',
+    shortLabel: 'Muzlu',
+    emoji: '🍌',
+    color: '#facc15',
+    emissive: '#713f12',
+    opacity: 0.9,
+  },
+  kusburnu: {
+    id: 'kusburnu',
+    label: 'Kuşburnu',
+    shortLabel: 'Kuşburnu',
+    emoji: '🫐',
+    color: '#be123c',
+    emissive: '#4c0519',
+    opacity: 0.9,
+  },
+  ihlamur: {
+    id: 'ihlamur',
+    label: 'Ihlamur',
+    shortLabel: 'Ihlamur',
+    emoji: '🌼',
+    color: '#ca8a04',
+    emissive: '#422006',
+    opacity: 0.78,
+  },
+} as const;
+
+export const TAVLA_TABLE_POS: Vec3Tuple = CAFE_PROPS.sideTableNorth;
+
+export interface TavlaSeatLayoutSpec {
+  readonly seatIndex: 0 | 1;
+  readonly id: string;
+  readonly color: 'white' | 'black';
+  readonly label: string;
+  readonly chairPosition: Vec3Tuple;
+  readonly chairRotationY: number;
+  readonly seatedEyePosition: Vec3Tuple;
+  readonly seatedLookTarget: Vec3Tuple;
+  readonly standUpPosition: Vec3Tuple;
+  readonly standUpYaw: number;
+}
+
+export const TAVLA_SEATS: readonly TavlaSeatLayoutSpec[] = [
+  {
+    seatIndex: 0,
+    id: 'tavla_chair_0',
+    color: 'white',
+    label: 'Tavla Masası (Beyaz Taş)',
+    chairPosition: [3.1, 0, -2.95],
+    chairRotationY: -Math.PI / 2,
+    seatedEyePosition: [3.26, 1.28, -2.95],
+    seatedLookTarget: [3.95, 0.76, -2.95],
+    standUpPosition: [2.4, 0, -2.95],
+    standUpYaw: -Math.PI / 2,
+  },
+  {
+    seatIndex: 1,
+    id: 'tavla_chair_1',
+    color: 'black',
+    label: 'Tavla Masası (Siyah Taş)',
+    chairPosition: [4.8, 0, -2.95],
+    chairRotationY: Math.PI / 2,
+    seatedEyePosition: [4.64, 1.28, -2.95],
+    seatedLookTarget: [3.95, 0.76, -2.95],
+    standUpPosition: [4.75, 0, -2.05],
+    standUpYaw: 0,
+  },
+] as const;
+
+export const AMBIENT_NPC_TABLE_POS: Vec3Tuple = [3.65, 0, 2.65];
+
+export const WAITER_WAYPOINTS: readonly {
+  readonly position: Vec3Tuple;
+  readonly pauseLabel: string;
+}[] = [
+  { position: [-3.9, 0, 1.15], pauseLabel: 'Çay ocağından tepsiyi tazeliyorum!' },
+  { position: [-1.75, 0, 1.45], pauseLabel: 'Çay, oralet, muz, kuşburnu! Ne vereyim abime?' },
+  { position: [1.75, 0, -1.75], pauseLabel: 'Tavla masasına taze içecek var mı?' },
+  { position: [1.95, 0, 1.95], pauseLabel: 'Sıcak çay, portakal, kivi, muzlu oralet!' },
+  { position: [-1.65, 0, -1.55], pauseLabel: 'Tavşan kanı çaylar tazelendi, ıhlamur hazır!' },
 ] as const;
 
 export type QuickEmoteId = 1 | 2 | 3 | 4;

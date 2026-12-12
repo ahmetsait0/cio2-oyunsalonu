@@ -1,4 +1,5 @@
 import type { PlayerSeatIndex } from '@kafe101/okey-engine';
+import type { BeverageKey } from './cafe-layout.js';
 
 export type PlayerPosture =
   | 'STANDING'
@@ -13,7 +14,10 @@ export type PlayerActionState =
   | 'sitting'
   | 'holding_item'
   | 'slapping'
-  | 'waving';
+  | 'waving'
+  | 'sipping';
+
+export type BeverageType = BeverageKey;
 
 export type HeldItemKind = 'teapot' | 'tea_glass' | 'tea_tray';
 
@@ -79,6 +83,7 @@ export interface TeaCupState {
   surfaceSlotId: string | null;
   fillLevel: number;
   temperature: number;
+  beverage: BeverageType;
 }
 
 export interface TeaTrayState {
@@ -146,6 +151,29 @@ export interface TeaOfferEventPayload {
   toName: string;
   glassId: string;
   position: [number, number, number];
+}
+
+export interface WaiterServedPayload {
+  targetPlayerId: string;
+  targetName: string;
+  beverage: BeverageType;
+  glassId: string;
+  position: [number, number, number];
+}
+
+export interface ChatMessagePayload {
+  id: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  kind: 'player' | 'waiter' | 'system';
+  timestampMs: number;
+}
+
+export interface TurnWarningPayload {
+  seat: PlayerSeatIndex;
+  playerName: string;
+  overdueSec: number;
 }
 
 export interface SeatOccupancy {

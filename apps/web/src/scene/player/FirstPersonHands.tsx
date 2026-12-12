@@ -48,7 +48,9 @@ export function FirstPersonHands() {
     root.quaternion.copy(camera.quaternion);
 
     const posture = useCafeStore.getState().posture;
-    const targetHide = posture === 'STANDING' ? 0 : 1;
+    const isSipping = transientMotion.sipImpulse > 0.005;
+    const isSeatedSip = posture === 'SEATED' && isSipping && transientMotion.seatedSipGlass !== null;
+    const targetHide = posture === 'STANDING' || isSeatedSip ? 0 : 1;
     hideFactorRef.current += (targetHide - hideFactorRef.current) * (1 - Math.exp(-10 * delta));
 
     const speed = transientMotion.horizontalSpeed;
@@ -68,7 +70,11 @@ export function FirstPersonHands() {
       transientMotion.waveImpulse = Math.max(0, transientMotion.waveImpulse - delta * 0.72);
     }
     if (transientMotion.sipImpulse > 0.001) {
-      transientMotion.sipImpulse = Math.max(0, transientMotion.sipImpulse - delta * 1.45);
+      transientMotion.sipImpulse = Math.max(0, transientMotion.sipImpulse - delta * 0.95);
+      if (transientMotion.sipImpulse <= 0.001) {
+        transientMotion.activeSipGlassId = null;
+        transientMotion.seatedSipGlass = null;
+      }
     }
     if (transientMotion.pourImpulse > 0.001) {
       transientMotion.pourImpulse = Math.max(0, transientMotion.pourImpulse - delta * 0.9);
@@ -95,8 +101,20 @@ export function FirstPersonHands() {
         : 0;
     const waveOsc = waveEnv > 0.01 ? Math.sin(t * 14) * 0.22 * waveEnv : 0;
 
-    // Çay yudumlama eğrisi (bardağı ağza yaklaştırıp hafif eğme)
-    const sipArc = Math.sin(transientMotion.sipImpulse * Math.PI);
+    // İçecek yudumlama eğrisi (bardağı ağza kaldır -> beklet & iç -> yavaşça indir)
+    const sipT = 1 - transientMotion.sipImpulse;
+    const sipArc =
+      transientMotion.sipImpulse > 0.005
+        ? sipT < 0.3
+          ? Math.sin((sipT / 0.3) * (Math.PI / 2))
+          : sipT < 0.72
+            ? 1
+            : Math.cos(((sipT - 0.72) / 0.28) * (Math.PI / 2))
+        : 0;
+    const sipTilt =
+      transientMotion.sipImpulse > 0.005 && sipT >= 0.25 && sipT <= 0.78
+        ? Math.sin(((sipT - 0.25) / 0.53) * Math.PI)
+        : 0;
 
     // Çay dökme eğrisi
     const pourArc = Math.sin(transientMotion.pourImpulse * Math.PI);
@@ -111,20 +129,21 @@ export function FirstPersonHands() {
     }
 
     if (rightHandRef.current) {
-      const hasHeld = Boolean(useSocialStore.getState().localHeldItem);
+      const hasHeld =
+        Boolean(useSocialStore.getState().localHeldItem) || isSeatedSip;
       const baseX = hasHeld ? 0.24 : 0.27;
       const baseY = hasHeld ? -0.255 : -0.285;
       const baseZ = hasHeld ? -0.44 : -0.41;
 
       rightHandRef.current.position.set(
-        baseX + swayX + slapSweepX - sipArc * 0.14 + waveEnv * 0.04,
-        baseY - swayY + idleBreath + reach * 0.3 + dropY + slapArc * 0.08 + sipArc * 0.16 + waveEnv * 0.16,
-        baseZ - reach - slapArc * 0.14 + sipArc * 0.12 - pourArc * 0.08
+        baseX + swayX + slapSweepX - sipArc * 0.19 + waveEnv * 0.04,
+        baseY - swayY + idleBreath + reach * 0.3 + dropY + slapArc * 0.08 + sipArc * 0.2 + waveEnv * 0.16,
+        baseZ - reach - slapArc * 0.14 + sipArc * 0.16 - pourArc * 0.08
       );
       rightHandRef.current.rotation.set(
-        0.24 + reach * 1.8 + sipArc * 0.45 - waveEnv * 0.55 - pourArc * 0.35,
-        -0.26 + slapArc * 1.15 - sipArc * 0.25,
-        0.16 - slapArc * 0.95 + waveOsc - pourArc * 0.48
+        0.24 + reach * 1.8 + sipArc * 0.32 + sipTilt * 0.36 - waveEnv * 0.55 - pourArc * 0.35,
+        -0.26 + slapArc * 1.15 - sipArc * 0.28,
+        0.16 - slapArc * 0.95 + sipTilt * 0.24 + waveOsc - pourArc * 0.48
       );
     }
 
@@ -135,6 +154,9 @@ export function FirstPersonHands() {
     localHeldItem?.kind === 'teapot' &&
     (activePour !== null ||
       (teapot.pouringUntilMs !== null && Date.now() < teapot.pouringUntilMs));
+  const posture = useCafeStore((s) => s.posture);
+  const seatedSip =
+    posture === 'SEATED' && transientMotion.sipImpulse > 0.01 ? transientMotion.seatedSipGlass : null;
 
   return (
     <group ref={rootRef} name="fps_hands" userData={{ ignoreRaycast: true }}>
@@ -192,8 +214,8 @@ export function FirstPersonHands() {
           </group>
         )}
 
-        {/* Elde Taşınan 3D İnce Belli Çay Bardağı & Tabak */}
-        {localHeldItem?.kind === 'tea_glass' && heldGlass && (
+        {/* Elde Taşınan 3D İnce Belli Çay Bardağı & Tabak (Ayakta veya Masada Yudumlarken) */}
+        {((localHeldItem?.kind === 'tea_glass' && heldGlass) || seatedSip) && (
           <group
             position={[-0.01, 0.015, -0.095]}
             rotation={[-0.22, 0.2, 0]}
@@ -201,8 +223,9 @@ export function FirstPersonHands() {
             userData={{ ignoreRaycast: true }}
           >
             <TeaGlassProcedural
-              fillLevel={heldGlass.fillLevel}
-              isHot={heldGlass.temperature > 55}
+              fillLevel={heldGlass ? heldGlass.fillLevel : seatedSip!.fillLevel}
+              isHot={heldGlass ? heldGlass.temperature > 55 : true}
+              beverage={heldGlass ? heldGlass.beverage : seatedSip!.beverage}
             />
           </group>
         )}

@@ -1,4 +1,4 @@
-import type { PlayerActionState, RemotePoseEntry } from '@kafe101/shared';
+import type { BeverageType, PlayerActionState, RemotePoseEntry } from '@kafe101/shared';
 
 /**
  * React yeniden render'ı tetiklemeden 60 FPS useFrame döngüsünde
@@ -13,7 +13,9 @@ export interface TransientPlayerMotion {
   slapSwingImpulse: number; // 0..1 (R basınca FPS şaplak savurma)
   slapShakeTrauma: number; // 0..1 (Şaplak yiyince kamera sarsıntısı & baş dönmesi)
   waveImpulse: number; // 0..1 (H basınca FPS el sallama)
-  sipImpulse: number; // 0..1 (F basınca çay yudumlama animasyonu)
+  sipImpulse: number; // 0..1 (F/T basınca çay yudumlama animasyonu)
+  activeSipGlassId: string | null;
+  seatedSipGlass: { beverage: BeverageType; fillLevel: number } | null;
   pourImpulse: number; // 0..1 (Çay doldururken çaydanlık eğme)
   seatedRecenterRequested: boolean;
   cameraYaw: number;
@@ -31,6 +33,8 @@ export const transientMotion: TransientPlayerMotion = {
   slapShakeTrauma: 0,
   waveImpulse: 0,
   sipImpulse: 0,
+  activeSipGlassId: null,
+  seatedSipGlass: null,
   pourImpulse: 0,
   seatedRecenterRequested: false,
   cameraYaw: 0,
@@ -54,8 +58,13 @@ export function triggerWavePulse(): void {
   transientMotion.waveImpulse = 1;
 }
 
-export function triggerSipPulse(): void {
+export function triggerSipPulse(
+  glassId?: string | null,
+  seatedGlass?: { beverage: BeverageType; fillLevel: number } | null
+): void {
   transientMotion.sipImpulse = 1;
+  transientMotion.activeSipGlassId = glassId ?? null;
+  transientMotion.seatedSipGlass = seatedGlass ?? null;
 }
 
 export function triggerPourPulse(): void {

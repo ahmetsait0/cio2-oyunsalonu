@@ -3,6 +3,7 @@
 import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { BEVERAGE_CATALOG, type BeverageType } from '@kafe101/shared';
 import { GRAPHICS_PRESETS, useSettingsStore } from '@/stores/use-settings-store';
 import { getMarbleTexture, getWainscotingTexture } from '../textures';
 import type { AssetRenderProps } from '../registry';
@@ -238,15 +239,22 @@ export function TeapotProcedural({
 export interface TeaGlassProceduralProps extends AssetRenderProps {
   fillLevel?: number;
   isHot?: boolean;
+  beverage?: BeverageType;
 }
 
 /**
  * İnce belli Türk çay bardağı (LatheGeometry profili) + çay tabağı + küçük kaşık.
- * fillLevel (0..1) değerine göre dinamik tavşan kanı çay seviyesi ve sıcak buhar gösterir.
+ * fillLevel (0..1) değerine göre dinamik içecek seviyesi, içecek rengi (çay/oralet/muz/kuşburnu/ıhlamur) ve sıcak buhar gösterir.
  */
-export function TeaGlassProcedural({ variant, fillLevel, isHot }: TeaGlassProceduralProps) {
+export function TeaGlassProcedural({
+  variant,
+  fillLevel,
+  isHot,
+  beverage = 'tea',
+}: TeaGlassProceduralProps) {
   const steamRef = useRef<THREE.Group>(null);
   const { glassGeo, liquidGeo } = useMemo(() => getSharedTeaGlassGeometries(), []);
+  const drinkVisual = BEVERAGE_CATALOG[beverage] ?? BEVERAGE_CATALOG.tea;
 
   const effectiveFill =
     typeof fillLevel === 'number'
@@ -293,12 +301,12 @@ export function TeaGlassProcedural({ variant, fillLevel, isHot }: TeaGlassProced
           scale={[1, Math.max(0.12, effectiveFill), 1]}
         >
           <meshStandardMaterial
-            color="#8a1a0d"
-            emissive="#3b0803"
+            color={drinkVisual.color}
+            emissive={drinkVisual.emissive}
             emissiveIntensity={0.28}
             roughness={0.14}
             transparent
-            opacity={0.92}
+            opacity={drinkVisual.opacity}
           />
         </mesh>
       )}

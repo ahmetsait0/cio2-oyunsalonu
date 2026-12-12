@@ -10,7 +10,9 @@ import {
   ENTRANCE_DOOR,
   OKEY_SEATS,
   OKEY_TABLE,
+  TAVLA_SEATS,
   type SeatLayoutSpec,
+  type TavlaSeatLayoutSpec,
 } from '@kafe101/shared';
 import { ASSET_REGISTRY, type AssetId } from '@/assets/registry';
 import { ModelSlot } from '@/assets/ModelSlot';
@@ -18,6 +20,9 @@ import { interactionRegistry } from '@/interaction/registry';
 import { useCafeStore } from '@/stores/use-cafe-store';
 import { useMultiplayerStore } from '@/stores/use-multiplayer-store';
 import { useOkeyStore } from '@/stores/use-okey-store';
+import { useTavlaStore } from '@/stores/use-tavla-store';
+import { AmbientNpcTable } from './AmbientNpcTable';
+import { CafeWaiterNpc } from './CafeWaiterNpc';
 import { InteractiveTeaProps } from './InteractiveTeaProps';
 
 /**
@@ -158,6 +163,74 @@ function InteractiveOkeyChair({ seat }: { seat: SeatLayoutSpec }) {
 }
 
 /**
+ * Yan masadaki etkileşimli Tavla sandalyesi ([E] Tavla Masasına Otur).
+ */
+function InteractiveTavlaChair({ seat }: { seat: TavlaSeatLayoutSpec }) {
+  useEffect(() => {
+    return interactionRegistry.register({
+      id: seat.id,
+      kind: 'chair',
+      maxDistance: 2.5,
+      getPrompt(ctx) {
+        if (ctx.posture !== 'STANDING') return null;
+        const tavlaState = useTavlaStore.getState().tavlaState;
+        const mp = useMultiplayerStore.getState();
+        const seatKey = seat.seatIndex === 0 ? 'white' : 'black';
+        const ownerId = tavlaState?.seats[seatKey] ?? null;
+
+        if (mp.playMode === 'multiplayer' && ownerId && ownerId !== mp.localPlayerId) {
+          const ownerName = tavlaState?.seatNames[seatKey] ?? 'Oyuncu';
+          return {
+            targetId: seat.id,
+            primaryKey: '—',
+            primaryLabel: `${ownerName} Tavla Oynuyor`,
+            subtitle: seat.label,
+            disabledReason: 'Bu tavla sandalyesi dolu',
+          };
+        }
+
+        return {
+          targetId: seat.id,
+          primaryKey: 'E',
+          primaryLabel: 'Tavla Masasına Otur',
+          subtitle: seat.label,
+        };
+      },
+      canInteract(ctx) {
+        if (ctx.posture !== 'STANDING') return false;
+        const tavlaState = useTavlaStore.getState().tavlaState;
+        const mp = useMultiplayerStore.getState();
+        const seatKey = seat.seatIndex === 0 ? 'white' : 'black';
+        const ownerId = tavlaState?.seats[seatKey] ?? null;
+        if (mp.playMode === 'multiplayer' && ownerId && ownerId !== mp.localPlayerId) {
+          return false;
+        }
+        return true;
+      },
+      onInteract() {
+        useTavlaStore.getState().sitAtTavla(seat.seatIndex);
+      },
+    });
+  }, [seat]);
+
+  return (
+    <RigidBody
+      type="fixed"
+      colliders={false}
+      position={[seat.chairPosition[0], seat.chairPosition[1], seat.chairPosition[2]]}
+      rotation={[0, seat.chairRotationY, 0]}
+    >
+      <AssetCollider assetId="furniture.chair" />
+      <ModelSlot assetId="furniture.chair" variant="side" interactableId={seat.id} />
+      <mesh position={[0, 0.56, 0.02]} userData={{ interactableId: seat.id }}>
+        <boxGeometry args={[0.52, 1.12, 0.52]} />
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+      </mesh>
+    </RigidBody>
+  );
+}
+
+/**
  * Etkileşimli, menteşesinden yumuşakça açılıp kapanan ve fiziksel çarpışması
  * kapıyla birlikte dönen giriş kapısı ([E] Kapıyı Aç / Kapıyı Kapat).
  */
@@ -256,7 +329,7 @@ const StaticCafeDecor = memo(function StaticCafeDecor() {
         <ModelSlot assetId="furniture.tea_counter" />
       </RigidBody>
 
-      {/* === 5. EK YAN MASALAR (TAVLA & GAZETE) + SANDALYELER === */}
+      {/* === 5. TAVLA MASASI (KUZEY YAN MASA) + ETKİLEŞİMLİ SANDALYELER === */}
       <RigidBody
         type="fixed"
         colliders={false}
@@ -269,57 +342,11 @@ const StaticCafeDecor = memo(function StaticCafeDecor() {
         <AssetCollider assetId="furniture.side_table" />
         <ModelSlot assetId="furniture.side_table" variant="tavla" />
       </RigidBody>
-      <RigidBody
-        type="fixed"
-        colliders={false}
-        position={[CAFE_PROPS.sideTableNorth[0] - 0.85, 0, CAFE_PROPS.sideTableNorth[2]]}
-        rotation={[0, -Math.PI / 2, 0]}
-      >
-        <AssetCollider assetId="furniture.chair" />
-        <ModelSlot assetId="furniture.chair" variant="side" />
-      </RigidBody>
-      <RigidBody
-        type="fixed"
-        colliders={false}
-        position={[CAFE_PROPS.sideTableNorth[0] + 0.85, 0, CAFE_PROPS.sideTableNorth[2]]}
-        rotation={[0, Math.PI / 2, 0]}
-      >
-        <AssetCollider assetId="furniture.chair" />
-        <ModelSlot assetId="furniture.chair" variant="side" />
-      </RigidBody>
+      {TAVLA_SEATS.map((seat) => (
+        <InteractiveTavlaChair key={seat.id} seat={seat} />
+      ))}
 
-      <RigidBody
-        type="fixed"
-        colliders={false}
-        position={[
-          CAFE_PROPS.sideTableSouth[0],
-          CAFE_PROPS.sideTableSouth[1],
-          CAFE_PROPS.sideTableSouth[2],
-        ]}
-      >
-        <AssetCollider assetId="furniture.side_table" />
-        <ModelSlot assetId="furniture.side_table" variant="newspaper" />
-      </RigidBody>
-      <RigidBody
-        type="fixed"
-        colliders={false}
-        position={[CAFE_PROPS.sideTableSouth[0] - 0.85, 0, CAFE_PROPS.sideTableSouth[2]]}
-        rotation={[0, -Math.PI / 2, 0]}
-      >
-        <AssetCollider assetId="furniture.chair" />
-        <ModelSlot assetId="furniture.chair" variant="side" />
-      </RigidBody>
-      <RigidBody
-        type="fixed"
-        colliders={false}
-        position={[CAFE_PROPS.sideTableSouth[0] + 0.85, 0, CAFE_PROPS.sideTableSouth[2]]}
-        rotation={[0, Math.PI / 2, 0]}
-      >
-        <AssetCollider assetId="furniture.chair" />
-        <ModelSlot assetId="furniture.chair" variant="side" />
-      </RigidBody>
-
-      {/* === 7. DUVAR SAATİ, RAFLAR VE DEKORATİF TABLOLAR === */}
+      {/* === 6. GERÇEKÇİ TABLOLAR (TÜM DUVARLARDA NOSTALJİK YAĞLIBOYA RESİMLER) === */}
       <ModelSlot
         assetId="prop.wall_clock"
         position={[CAFE_PROPS.wallClock[0], CAFE_PROPS.wallClock[1], CAFE_PROPS.wallClock[2]]}
@@ -339,7 +366,7 @@ const StaticCafeDecor = memo(function StaticCafeDecor() {
         rotation={[0, Math.PI / 2, 0]}
       />
 
-      {/* 4 Nostaljik Çerçeveli Tablo */}
+      {/* 6 Gerçek Yağlıboya Çerçeveli Tablo (4 Farklı Duvar Resmi) */}
       <ModelSlot
         assetId="prop.painting_frame"
         variant="bosphorus"
@@ -361,6 +388,18 @@ const StaticCafeDecor = memo(function StaticCafeDecor() {
         variant="tram"
         position={[5.85, 2.28, 0]}
         rotation={[0, -Math.PI / 2, 0]}
+      />
+      <ModelSlot
+        assetId="prop.painting_frame"
+        variant="tea_poster"
+        position={[-4.95, 2.25, 4.85]}
+        rotation={[0, Math.PI, 0]}
+      />
+      <ModelSlot
+        assetId="prop.painting_frame"
+        variant="bosphorus"
+        position={[4.95, 2.25, 4.85]}
+        rotation={[0, Math.PI, 0]}
       />
 
       {/* === 8. TAVANDAN SARKAN KAHVEHANE LAMBALARI === */}
@@ -387,6 +426,10 @@ export const CafeFurnishings = memo(function CafeFurnishings() {
 
       {/* === 4B. FAZ 5 ETKİLEŞİMLİ ÇAYDANLIK, BARDAKLAR & TEPSİ === */}
       <InteractiveTeaProps />
+
+      {/* === 4C. GÖSTERMELİK OYUN OYNAYAN 2. NPC MASASI & GEZEN ÇAYCI NPC === */}
+      <AmbientNpcTable />
+      <CafeWaiterNpc />
 
       {/* === 6. ETKİLEŞİMLİ GİRİŞ KAPISI === */}
       <InteractiveEntranceDoor />

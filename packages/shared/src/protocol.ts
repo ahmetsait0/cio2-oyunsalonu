@@ -1,6 +1,9 @@
 import type { GameAction, PlayerSeatIndex, SanitizedGameState } from '@kafe101/okey-engine';
 import type { QuickEmoteId } from './cafe-layout.js';
+import type { TavlaMove, TavlaPublicState } from './tavla.js';
 import type {
+  BeverageType,
+  ChatMessagePayload,
   EmoteEventPayload,
   HeldItemKind,
   PlayerPosePacket,
@@ -10,6 +13,8 @@ import type {
   SipEventPayload,
   SlapEventPayload,
   TeaOfferEventPayload,
+  TurnWarningPayload,
+  WaiterServedPayload,
   WorldPropsState,
 } from './world-types.js';
 
@@ -81,6 +86,16 @@ export interface ClientToServerEvents {
   'social:slap': (payload: { targetPlayerId: string }, ack: (res: BasicAck) => void) => void;
   'social:wave': (ack?: (res: BasicAck) => void) => void;
   'social:emote': (payload: { emoteId: QuickEmoteId }, ack?: (res: BasicAck) => void) => void;
+  'tea:order_beverage': (payload: { beverage: BeverageType }, ack: (res: BasicAck) => void) => void;
+  'chat:send': (payload: { text: string }, ack?: (res: BasicAck) => void) => void;
+
+  // Authoritative Tavla (Yan Masa)
+  'tavla:sit': (payload: { seatIndex: 0 | 1 }, ack: (res: BasicAck) => void) => void;
+  'tavla:stand': (ack?: (res: BasicAck) => void) => void;
+  'tavla:start_vs_bot': (ack: (res: BasicAck) => void) => void;
+  'tavla:roll_dice': (ack: (res: BasicAck) => void) => void;
+  'tavla:move': (payload: TavlaMove, ack: (res: BasicAck) => void) => void;
+  'tavla:new_game': (ack: (res: BasicAck) => void) => void;
 
   // Authoritative 101 Okey
   'okey:roll_dice': (ack: (res: BasicAck) => void) => void;
@@ -105,8 +120,12 @@ export interface ServerToClientEvents {
   'tea:poured': (payload: PourEventPayload) => void;
   'tea:sipped': (payload: SipEventPayload) => void;
   'tea:offered': (payload: TeaOfferEventPayload) => void;
+  'tea:waiter_served': (payload: WaiterServedPayload) => void;
   'social:slapped': (payload: SlapEventPayload) => void;
   'social:emoted': (payload: EmoteEventPayload) => void;
+  'chat:message': (payload: ChatMessagePayload) => void;
+  'okey:turn_warning': (payload: TurnWarningPayload) => void;
+  'tavla:state': (payload: TavlaPublicState | null) => void;
 
   // Authoritative 101 Okey (kişiye özel maskeli snapshot)
   'okey:snapshot': (payload: {

@@ -130,6 +130,8 @@ function makeSeededRandom(): number {
   return Math.floor(Math.random() * 0x7fffffff) + 1;
 }
 
+const SOLO_HUMAN_TURN_LIMIT_MS = 45_000;
+
 interface OkeyStoreState {
   gameState: SanitizedGameState | null;
   soloFullState: GameState | null;
@@ -140,9 +142,12 @@ interface OkeyStoreState {
   diceRollNonce: number;
   lastDiceResult: [number, number] | null;
   actionLog: string | null;
+  soloTurnDeadlineMs: number | null;
+  turnOverdue: { seat: PlayerSeatIndex; playerName: string } | null;
 
   ensureMatchForSeat: (seatIndex: PlayerSeatIndex) => void;
   applyServerSnapshot: (snapshot: SanitizedGameState, actionLog?: string) => void;
+  setTurnOverdue: (overdue: { seat: PlayerSeatIndex; playerName: string } | null) => void;
   triggerServerDiceVisual: (rolledByName: string) => void;
   resetOkeyGame: () => void;
   requestDiceRoll: () => void;
@@ -203,6 +208,11 @@ function runHumanEngineAction(
     }
   }
 
+  const isSoloHumanTurn =
+    res.state.phase === 'PLAYING' &&
+    res.state.turn !== null &&
+    res.state.turn.activeSeat === humanSeat;
+
   set({
     soloFullState: res.state,
     gameState: projectStateForSeat(res.state, humanSeat),
@@ -212,6 +222,8 @@ function runHumanEngineAction(
         ? get().selectedTileId
         : null,
     actionLog: log ?? get().actionLog,
+    soloTurnDeadlineMs: isSoloHumanTurn ? Date.now() + SOLO_HUMAN_TURN_LIMIT_MS : null,
+    turnOverdue: null,
   });
   return true;
 }
@@ -226,6 +238,8 @@ export const useOkeyStore = create<OkeyStoreState>((set, get) => ({
   diceRollNonce: 0,
   lastDiceResult: null,
   actionLog: null,
+  soloTurnDeadlineMs: null,
+  turnOverdue: null,
 
   ensureMatchForSeat: (seatIndex) => {
     const mp = useMultiplayerStore.getState();
@@ -310,8 +324,11 @@ export const useOkeyStore = create<OkeyStoreState>((set, get) => ({
           : null,
       isDiceRolling: snapshot.phase === 'ROLLING_DICE' ? prev.isDiceRolling : false,
       actionLog: actionLog ?? prev.actionLog,
+      turnOverdue: null,
     });
   },
+
+  setTurnOverdue: (turnOverdue) => set({ turnOverdue }),
 
   triggerServerDiceVisual: (rolledByName) => {
     set((s) => ({
@@ -332,6 +349,8 @@ export const useOkeyStore = create<OkeyStoreState>((set, get) => ({
       isDiceRolling: false,
       lastDiceResult: null,
       actionLog: null,
+      soloTurnDeadlineMs: null,
+      turnOverdue: null,
     });
   },
 
@@ -381,6 +400,8 @@ export const useOkeyStore = create<OkeyStoreState>((set, get) => ({
     const starterName = r2.state.players[r2.state.startingSeat].displayName;
     const syncedRack = syncRackSlotsWithHand(createEmptyRack(), humanHand);
 
+    const humanTurnAfterDice =
+      r2.state.phase === 'PLAYING' && r2.state.turn?.activeSeat === humanSeat;
     set({
       soloFullState: r2.state,
       gameState: projectStateForSeat(r2.state, humanSeat),
@@ -389,6 +410,8 @@ export const useOkeyStore = create<OkeyStoreState>((set, get) => ({
       isDiceRolling: false,
       lastDiceResult: [die1, die2],
       actionLog: `Zar: ${die1} + ${die2} (${die1 + die2}) — ${starterName} 22 taşla başlıyor!`,
+      soloTurnDeadlineMs: humanTurnAfterDice ? Date.now() + SOLO_HUMAN_TURN_LIMIT_MS : null,
+      turnOverdue: null,
     });
   },
 
@@ -593,11 +616,15 @@ export const useOkeyStore = create<OkeyStoreState>((set, get) => ({
         : get().rackSlots;
 
     const log = describeEvents(res.events, res.state);
+    const humanTurnNow =
+      res.state.phase === 'PLAYING' && res.state.turn?.activeSeat === humanSeat;
     set({
       soloFullState: res.state,
       gameState: humanSeat !== null ? projectStateForSeat(res.state, humanSeat) : get().gameState,
       rackSlots: nextRack,
       actionLog: log ?? get().actionLog,
+      soloTurnDeadlineMs: humanTurnNow ? Date.now() + SOLO_HUMAN_TURN_LIMIT_MS : null,
+      turnOverdue: null,
     });
   },
 

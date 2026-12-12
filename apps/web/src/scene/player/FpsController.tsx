@@ -4,13 +4,19 @@ import { useEffect, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { CapsuleCollider, RigidBody, type RapierRigidBody } from '@react-three/rapier';
 import * as THREE from 'three';
-import { CAFE_PROPS, INTERACTION_CONSTANTS, OKEY_SEATS } from '@kafe101/shared';
+import {
+  CAFE_PROPS,
+  INTERACTION_CONSTANTS,
+  OKEY_SEATS,
+  TAVLA_SEATS,
+} from '@kafe101/shared';
 import { soundManager } from '@/lib/sound-manager';
 import { useCafeStore } from '@/stores/use-cafe-store';
 import { useMultiplayerStore } from '@/stores/use-multiplayer-store';
 import { useOkeyStore } from '@/stores/use-okey-store';
 import { useSettingsStore } from '@/stores/use-settings-store';
 import { useSocialStore } from '@/stores/use-social-store';
+import { useTavlaStore } from '@/stores/use-tavla-store';
 import { transientMotion } from '@/stores/use-transient-store';
 
 const SIT_DURATION_SEC = 0.45;
@@ -135,27 +141,36 @@ export function FpsController() {
       }
       keysRef.current[e.code] = true;
       const st = useCafeStore.getState();
+      const menuOpen = useSocialStore.getState().beverageMenuOpen;
 
       if (e.code === 'Tab' && st.hasEnteredCafe) {
         e.preventDefault();
       }
 
-      if (e.code === 'Space' && !e.repeat && !st.isPaused && !st.scorepadOpen) {
+      if (e.code === 'Space' && !e.repeat && !st.isPaused && !st.scorepadOpen && !menuOpen) {
         if (st.posture === 'STANDING') {
           jumpQueuedRef.current = true;
         } else if (st.posture === 'SEATED') {
           e.preventDefault();
-          const okey = useOkeyStore.getState();
-          if (okey.gameState?.phase === 'ROLLING_DICE' && !okey.isDiceRolling) {
-            okey.requestDiceRoll();
+          if (st.activeTable === 'tavla') {
+            useTavlaStore.getState().rollDice();
+          } else {
+            const okey = useOkeyStore.getState();
+            if (okey.gameState?.phase === 'ROLLING_DICE' && !okey.isDiceRolling) {
+              okey.requestDiceRoll();
+            }
           }
         }
       }
 
       // Masadan kalkma ([F] tuşu — TAB artık Adisyon/Skor Kağıdını açar)
       if (e.code === 'KeyF' && !e.repeat) {
-        if (st.posture === 'SEATED' && !st.isPaused && !st.scorepadOpen) {
-          st.startStandTransition();
+        if (st.posture === 'SEATED' && !st.isPaused && !st.scorepadOpen && !menuOpen) {
+          if (st.activeTable === 'tavla') {
+            useTavlaStore.getState().standFromTavla();
+          } else {
+            st.startStandTransition();
+          }
         }
       }
 
@@ -235,7 +250,8 @@ export function FpsController() {
         st.posture === 'STANDING' &&
         st.hasEnteredCafe &&
         !st.isPaused &&
-        !st.scorepadOpen
+        !st.scorepadOpen &&
+        !useSocialStore.getState().beverageMenuOpen
       ) {
         const isLocked = document.pointerLockElement === gl.domElement;
         if (isLocked) {
@@ -288,7 +304,15 @@ export function FpsController() {
       st.setPointerLocked(locked);
 
       // Yalnızca ayaktayken ESC ile pointer lock çıkıldıysa duraklatma menüsünü aç
-      if (!locked && st.hasEnteredCafe && st.posture === 'STANDING') {
+      // (İçecek menüsü, adisyon veya sohbet yazma sırasında imleç çıkışı oyunu duraklatmamalı)
+      if (
+        !locked &&
+        st.hasEnteredCafe &&
+        st.posture === 'STANDING' &&
+        !st.scorepadOpen &&
+        !st.chatInputFocused &&
+        !useSocialStore.getState().beverageMenuOpen
+      ) {
         st.pauseFromPointerUnlock();
       }
       if (locked) {
@@ -326,7 +350,14 @@ export function FpsController() {
   // Posture değişikliklerinde (oturma / kalkma) pürüzsüz kamera geçişini kur
   useEffect(() => {
     const st = useCafeStore.getState();
-    const seat = st.activeSeatIndex !== null ? OKEY_SEATS[st.activeSeatIndex] : null;
+    const seat =
+      st.activeTable === 'tavla'
+        ? st.activeTavlaSeat !== null
+          ? TAVLA_SEATS[st.activeTavlaSeat]
+          : null
+        : st.activeSeatIndex !== null
+          ? OKEY_SEATS[st.activeSeatIndex]
+          : null;
 
     if (posture === 'TRANSITIONING_TO_SEAT' && seat) {
       soundManager.play('chair_scrape', seat.chairPosition, 0.78);
@@ -377,7 +408,7 @@ export function FpsController() {
 
     if (posture === 'TRANSITIONING_TO_STAND' && seat) {
       soundManager.play('chair_scrape', seat.chairPosition, 0.72);
-      if (useMultiplayerStore.getState().playMode === 'multiplayer') {
+      if (useMultiplayerStore.getState().playMode === 'multiplayer' && st.activeTable === 'okey') {
         void useMultiplayerStore.getState().requestStand();
       }
 
@@ -481,14 +512,21 @@ export function FpsController() {
         bodyRef.current.setLinvel({ x: 0, y: 0, z: 0 }, true);
       }
       const activeSeat =
-        store.activeSeatIndex !== null ? OKEY_SEATS[store.activeSeatIndex] : undefined;
+        store.activeTable === 'tavla'
+          ? store.activeTavlaSeat !== null
+            ? TAVLA_SEATS[store.activeTavlaSeat]
+            : undefined
+          : store.activeSeatIndex !== null
+            ? OKEY_SEATS[store.activeSeatIndex]
+            : undefined;
       if (activeSeat) {
         transientMotion.position = [activeSeat.chairPosition[0], 0.5, activeSeat.chairPosition[2]];
       }
       tempEuler.current.setFromQuaternion(camera.quaternion, 'YXZ');
       transientMotion.cameraYaw = tempEuler.current.y;
       transientMotion.cameraPitch = tempEuler.current.x;
-      transientMotion.actionState = 'sitting';
+      transientMotion.actionState =
+        transientMotion.sipImpulse > 0.1 ? 'sipping' : 'sitting';
       transientMotion.horizontalSpeed = 0;
       return;
     }
@@ -500,7 +538,13 @@ export function FpsController() {
     const vel = body.linvel();
     const pos = body.translation();
 
-    if (store.isPaused || store.scorepadOpen || !store.hasEnteredCafe) {
+    if (
+      store.isPaused ||
+      store.scorepadOpen ||
+      store.chatInputFocused ||
+      useSocialStore.getState().beverageMenuOpen ||
+      !store.hasEnteredCafe
+    ) {
       body.setLinvel({ x: 0, y: vel.y, z: 0 }, true);
       transientMotion.horizontalSpeed = 0;
       camera.position.set(pos.x, pos.y + EYE_OFFSET_FROM_BODY, pos.z);
@@ -615,15 +659,17 @@ export function FpsController() {
     transientMotion.actionState =
       transientMotion.slapSwingImpulse > 0.1
         ? 'slapping'
-        : transientMotion.waveImpulse > 0.1
-          ? 'waving'
-          : horizSpeed > 3.6 && isSprinting
-            ? 'running'
-            : horizSpeed > 0.2
-              ? 'walking'
-              : hasHeldItem
-                ? 'holding_item'
-                : 'idle';
+        : transientMotion.sipImpulse > 0.1
+          ? 'sipping'
+          : transientMotion.waveImpulse > 0.1
+            ? 'waving'
+            : horizSpeed > 3.6 && isSprinting
+              ? 'running'
+              : horizSpeed > 0.2
+                ? 'walking'
+                : hasHeldItem
+                  ? 'holding_item'
+                  : 'idle';
   });
 
   return (

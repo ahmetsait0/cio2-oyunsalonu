@@ -1,12 +1,13 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   analyzeRackGroups,
   type TileColor,
   type TileSpec,
 } from '@kafe101/okey-engine';
 import { OKEY_SEATS } from '@kafe101/shared';
+import { soundManager } from '@/lib/sound-manager';
 import { getLeftSeatIndex, useOkeyStore } from '@/stores/use-okey-store';
 import { useCafeStore } from '@/stores/use-cafe-store';
 import { useMultiplayerStore } from '@/stores/use-multiplayer-store';
@@ -54,6 +55,7 @@ function TilePill({ label, spec }: { label: string; spec: TileSpec }) {
  */
 export function OkeyHud() {
   const posture = useCafeStore((s) => s.posture);
+  const activeTable = useCafeStore((s) => s.activeTable);
   const isPaused = useCafeStore((s) => s.isPaused);
   const hasEnteredCafe = useCafeStore((s) => s.hasEnteredCafe);
   const startStandTransition = useCafeStore((s) => s.startStandTransition);
@@ -61,6 +63,7 @@ export function OkeyHud() {
   const playMode = useMultiplayerStore((s) => s.playMode);
   const roomHostId = useMultiplayerStore((s) => s.room?.hostPlayerId ?? null);
   const localPlayerId = useMultiplayerStore((s) => s.localPlayerId);
+  const turnDeadlineMs = useMultiplayerStore((s) => s.turnDeadlineMs);
 
   const gameState = useOkeyStore((s) => s.gameState);
   const humanSeat = useOkeyStore((s) => s.humanSeat);
@@ -68,6 +71,12 @@ export function OkeyHud() {
   const selectedTileId = useOkeyStore((s) => s.selectedTileId);
   const isDiceRolling = useOkeyStore((s) => s.isDiceRolling);
   const actionLog = useOkeyStore((s) => s.actionLog);
+  const soloTurnDeadlineMs = useOkeyStore((s) => s.soloTurnDeadlineMs);
+  const turnOverdue = useOkeyStore((s) => s.turnOverdue);
+  const setTurnOverdue = useOkeyStore((s) => s.setTurnOverdue);
+
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const lastSoloWarnAtRef = useRef(0);
 
   const requestDiceRoll = useOkeyStore((s) => s.requestDiceRoll);
   const sortRackByRuns = useOkeyStore((s) => s.sortRackByRuns);
@@ -87,18 +96,76 @@ export function OkeyHud() {
   const humanPlayer =
     gameState && humanSeat !== null ? gameState.players[humanSeat] : null;
 
+  const activeSeat = gameState?.turn?.activeSeat ?? null;
+  const isHumanTurn =
+    gameState?.phase === 'PLAYING' && activeSeat !== null && humanSeat !== null && activeSeat === humanSeat;
+  const effectiveDeadlineMs = playMode === 'multiplayer' ? turnDeadlineMs : soloTurnDeadlineMs;
+
+  useEffect(() => {
+    lastSoloWarnAtRef.current = 0;
+  }, [soloTurnDeadlineMs, isHumanTurn]);
+
+  useEffect(() => {
+    if (
+      !hasEnteredCafe ||
+      isPaused ||
+      gameState?.phase !== 'PLAYING' ||
+      effectiveDeadlineMs === null
+    ) {
+      return;
+    }
+
+    const checkTick = () => {
+      const now = Date.now();
+      setNowMs(now);
+      if (
+        playMode === 'solo' &&
+        isHumanTurn &&
+        humanSeat !== null &&
+        soloTurnDeadlineMs !== null &&
+        now >= soloTurnDeadlineMs
+      ) {
+        const currentOverdue = useOkeyStore.getState().turnOverdue;
+        if (!currentOverdue) {
+          setTurnOverdue({
+            seat: humanSeat,
+            playerName: humanPlayer?.displayName ?? 'Sen',
+          });
+        }
+        if (now - lastSoloWarnAtRef.current >= 10_000) {
+          lastSoloWarnAtRef.current = now;
+          soundManager.play('turn_warning', undefined, 0.95);
+        }
+      }
+    };
+
+    checkTick();
+    const id = setInterval(checkTick, 500);
+    return () => clearInterval(id);
+  }, [
+    effectiveDeadlineMs,
+    gameState?.phase,
+    hasEnteredCafe,
+    humanPlayer?.displayName,
+    humanSeat,
+    isHumanTurn,
+    isPaused,
+    playMode,
+    setTurnOverdue,
+    soloTurnDeadlineMs,
+  ]);
+
   const rackAnalysis = useMemo(() => {
     if (!gameState?.okeySpec || !humanPlayer) return null;
     return analyzeRackGroups(rackSlots, humanPlayer.hand ?? [], gameState.okeySpec);
   }, [gameState?.okeySpec, humanPlayer, rackSlots]);
 
-  if (!hasEnteredCafe || isPaused || !gameState || humanSeat === null) {
+  if (!hasEnteredCafe || isPaused || activeTable === 'tavla' || !gameState || humanSeat === null) {
     return null;
   }
 
-  const activeSeat = gameState.turn?.activeSeat ?? null;
-  const isHumanTurn =
-    gameState.phase === 'PLAYING' && activeSeat !== null && activeSeat === humanSeat;
+  const remainingSec =
+    effectiveDeadlineMs !== null ? Math.max(0, Math.ceil((effectiveDeadlineMs - nowMs) / 1000)) : null;
   const subPhase = gameState.turn?.subPhase ?? null;
   const leftSeat = getLeftSeatIndex(humanSeat);
   const leftDiscardTop =
@@ -111,7 +178,7 @@ export function OkeyHud() {
     const seatLabel = OKEY_SEATS[humanSeat]?.label ?? `Koltuk ${humanSeat + 1}`;
 
     return (
-      <div className="pointer-events-none fixed inset-x-0 top-4 z-20 flex justify-center px-4 select-none">
+      <div className="pointer-events-none fixed inset-x-0 top-4 z-20 flex flex-col items-center gap-1.5 px-4 select-none">
         <div
           className={`flex items-center gap-3 rounded-2xl border px-4 py-2 text-xs shadow-xl backdrop-blur-md ${
             isHumanTurn
@@ -131,7 +198,27 @@ export function OkeyHud() {
                 ? `Sıra Sende! ${seatLabel} sandalyesine dönüp [E] ile otur`
                 : `Tur ${gameState.roundIndex}/${gameState.config.totalRounds} · ${activeName} oynuyor · Kalan deste: ${gameState.deckRemainingCount}`}
           </span>
+          {gameState.phase === 'PLAYING' && remainingSec !== null && (
+            <span
+              className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold ${
+                remainingSec === 0
+                  ? 'animate-pulse bg-rose-500/35 text-rose-200'
+                  : remainingSec <= 10
+                    ? 'bg-amber-500/30 text-amber-200'
+                    : 'bg-black/30 text-amber-200/90'
+              }`}
+            >
+              {remainingSec === 0 ? '⏰ Süre Doldu' : `⏱ ${remainingSec}s`}
+            </span>
+          )}
         </div>
+        {turnOverdue && gameState.phase === 'PLAYING' && (
+          <div className="animate-pulse rounded-full border border-rose-400/50 bg-rose-950/90 px-4 py-1 text-xs font-bold text-rose-100 shadow-lg backdrop-blur-md">
+            {turnOverdue.seat === humanSeat
+              ? '⏰ Süren doldu! Sıra sende — oynamak için bekleniyorsun.'
+              : `⏰ ${turnOverdue.playerName} süresi doldu — hamlesi bekleniyor...`}
+          </div>
+        )}
       </div>
     );
   }
@@ -172,6 +259,23 @@ export function OkeyHud() {
             </span>
             <span className="text-amber-200/45">·</span>
             <span>Kalan Taş: {gameState.deckRemainingCount}</span>
+
+            {gameState.phase === 'PLAYING' && remainingSec !== null && (
+              <>
+                <span className="text-amber-200/45">·</span>
+                <span
+                  className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold ${
+                    remainingSec === 0
+                      ? 'animate-pulse border border-rose-400/50 bg-rose-500/30 text-rose-200'
+                      : remainingSec <= 10
+                        ? 'border border-amber-400/40 bg-amber-500/25 text-amber-200'
+                        : 'bg-white/5 text-amber-200/90'
+                  }`}
+                >
+                  {remainingSec === 0 ? '⏰ Süre Doldu' : `⏱ ${remainingSec}s`}
+                </span>
+              </>
+            )}
 
             {gameState.indicatorTile &&
               gameState.indicatorTile.color &&
@@ -215,6 +319,15 @@ export function OkeyHud() {
               </span>
             )}
             <span className="text-amber-200/75">{actionLog}</span>
+          </div>
+        )}
+
+        {/* Süre Doldu Uyarı Şeridi (Sıra atlanmaz, oyuncu beklenir) */}
+        {turnOverdue && gameState.phase === 'PLAYING' && (
+          <div className="mx-auto mt-1.5 animate-pulse rounded-full border border-rose-400/60 bg-rose-950/90 px-4 py-1 text-xs font-bold text-rose-100 shadow-lg backdrop-blur-md">
+            {turnOverdue.seat === humanSeat
+              ? '⏰ Süren doldu! Sıra sende — oynamak için bekleniyorsun.'
+              : `⏰ ${turnOverdue.playerName} süresi doldu — hamlesi bekleniyor...`}
           </div>
         )}
 

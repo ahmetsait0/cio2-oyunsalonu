@@ -11,6 +11,7 @@ export type InteractableKind =
   | 'surface_slot'
   | 'player_avatar'
   | 'okey_table'
+  | 'waiter_npc'
   | 'prop_inspect';
 
 export interface InteractionContext {

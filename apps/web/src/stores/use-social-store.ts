@@ -1,8 +1,11 @@
 import { create } from 'zustand';
 import {
+  BEVERAGE_CATALOG,
+  OKEY_SEATS,
   SOCIAL_CONSTANTS,
   SURFACE_SLOTS,
   TEA_STATIONS,
+  type BeverageType,
   type EmoteEventPayload,
   type HeldItemKind,
   type HeldItemRef,
@@ -14,6 +17,7 @@ import {
   type TeaCupState,
   type TeaOfferEventPayload,
   type TeapotBrewStatus,
+  type WaiterServedPayload,
   type WorldPropsState,
 } from '@kafe101/shared';
 import { getActiveSocket } from '@/lib/socket-client';
@@ -79,6 +83,7 @@ function createInitialClientProps(): WorldPropsState {
         surfaceSlotId: 'counter_glass_0',
         fillLevel: 0,
         temperature: 24,
+        beverage: 'tea',
       },
       {
         id: 'glass_1',
@@ -87,6 +92,7 @@ function createInitialClientProps(): WorldPropsState {
         surfaceSlotId: 'counter_glass_1',
         fillLevel: 0,
         temperature: 24,
+        beverage: 'tea',
       },
       {
         id: 'glass_2',
@@ -95,6 +101,7 @@ function createInitialClientProps(): WorldPropsState {
         surfaceSlotId: 'counter_glass_2',
         fillLevel: 0,
         temperature: 24,
+        beverage: 'tea',
       },
       {
         id: 'glass_3',
@@ -103,6 +110,7 @@ function createInitialClientProps(): WorldPropsState {
         surfaceSlotId: 'counter_glass_3',
         fillLevel: 0,
         temperature: 24,
+        beverage: 'tea',
       },
     ],
   };
@@ -151,14 +159,19 @@ interface SocialStoreState {
   slapFlashActive: boolean;
   slapCooldownUntilMs: number;
   soundMuted: boolean;
+  beverageMenuOpen: boolean;
+  waiterNearby: boolean;
 
   resetSocialState: () => void;
   setSoundMuted: (muted: boolean) => void;
   toggleSoundMuted: () => void;
+  setBeverageMenuOpen: (open: boolean) => void;
+  setWaiterNearby: (nearby: boolean) => void;
   applyServerProps: (props: WorldPropsState, localPlayerId: string | null) => void;
   handleServerTeaPoured: (payload: PourEventPayload, localPlayerId: string | null) => void;
   handleServerTeaSipped: (payload: SipEventPayload, localPlayerId: string | null) => void;
   handleServerTeaOffered: (payload: TeaOfferEventPayload) => void;
+  handleServerWaiterServed: (payload: WaiterServedPayload, localPlayerId: string | null) => void;
   handleServerSlapped: (payload: SlapEventPayload, localPlayerId: string | null) => void;
   handleServerEmoted: (payload: EmoteEventPayload, localPlayerId: string | null) => void;
 
@@ -173,6 +186,10 @@ interface SocialStoreState {
   pourTea: (playMode: 'menu' | 'solo' | 'multiplayer', glassId?: string) => void;
   sipTea: (playMode: 'menu' | 'solo' | 'multiplayer', glassId?: string) => void;
   offerTea: (targetPlayerId: string, playMode: 'menu' | 'solo' | 'multiplayer') => void;
+  orderBeverage: (
+    beverage: BeverageType,
+    playMode: 'menu' | 'solo' | 'multiplayer'
+  ) => void;
   slapPlayer: (
     targetPlayerId: string,
     targetName: string,
@@ -281,6 +298,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
     slapFlashActive: false,
     slapCooldownUntilMs: 0,
     soundMuted: false,
+    beverageMenuOpen: false,
+    waiterNearby: false,
 
     resetSocialState: () => {
       if (slapFlashTimer) {
@@ -299,6 +318,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         activePour: null,
         slapFlashActive: false,
         slapCooldownUntilMs: 0,
+        beverageMenuOpen: false,
+        waiterNearby: false,
       });
     },
 
@@ -311,6 +332,9 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       const next = soundManager.toggleMuted();
       set({ soundMuted: next });
     },
+
+    setBeverageMenuOpen: (beverageMenuOpen) => set({ beverageMenuOpen }),
+    setWaiterNearby: (waiterNearby) => set({ waiterNearby }),
 
     applyServerProps: (props, localPlayerId) => {
       const prev = get().props;
@@ -353,7 +377,14 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
     handleServerTeaSipped: (payload, localPlayerId) => {
       soundManager.play('tea_sip', payload.position, 0.9);
       if (payload.actorId === localPlayerId) {
-        triggerSipPulse();
+        const sipGlass = get().props.glasses.find((g) => g.id === payload.glassId);
+        const isSeated = useCafeStore.getState().posture === 'SEATED';
+        triggerSipPulse(
+          payload.glassId,
+          isSeated && sipGlass
+            ? { beverage: sipGlass.beverage, fillLevel: Math.max(0.15, payload.fillLevel) }
+            : null
+        );
       } else {
         triggerRemoteSipAnim(payload.actorId);
       }
@@ -369,6 +400,16 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       useCafeStore.getState().showToast(msg);
       setBubble(payload.fromPlayerId, 'Buyur afiyet olsun! ☕', 'tea', 2800);
       setBubble(payload.toPlayerId, 'Eyvallah usta! ☕', 'tea', 2800);
+    },
+
+    handleServerWaiterServed: (payload, localPlayerId) => {
+      soundManager.play('glass_clink', payload.position, 0.95);
+      const meta = BEVERAGE_CATALOG[payload.beverage] ?? BEVERAGE_CATALOG.tea;
+      const msg = `${meta.emoji} Çaycı Hüseyin Usta, ${payload.targetName}'a ${meta.label} getirdi!`;
+      pushFeed(msg);
+      if (payload.targetPlayerId === localPlayerId) {
+        useCafeStore.getState().showToast(`${meta.emoji} ${meta.label} hazır! Afiyet olsun.`);
+      }
     },
 
     handleServerSlapped: (payload, localPlayerId) => {
@@ -650,6 +691,7 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
 
       const now = Date.now();
       targetGlass.fillLevel = 1;
+      targetGlass.beverage = 'tea';
       targetGlass.temperature = Math.max(85, next.teapot.temperature - 4);
       next.teapot.waterLevel = Math.max(0, next.teapot.waterLevel - 20);
       next.teapot.pouringUntilMs = now + SOCIAL_CONSTANTS.pourDurationMs;
@@ -714,7 +756,13 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
 
       glass.fillLevel = Math.max(0, Number((glass.fillLevel - 0.25).toFixed(2)));
       soundManager.play('tea_sip', undefined, 0.9);
-      triggerSipPulse();
+      const isSeated = useCafeStore.getState().posture === 'SEATED';
+      triggerSipPulse(
+        glass.id,
+        isSeated
+          ? { beverage: glass.beverage, fillLevel: Math.max(0.15, glass.fillLevel) }
+          : null
+      );
       if (glass.fillLevel <= 0.01) {
         useCafeStore.getState().showToast('Afiyet olsun! Bardak boşaldı.');
       }
@@ -733,6 +781,89 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
           useCafeStore.getState().showToast(ack.error);
         }
       });
+    },
+
+    orderBeverage: (beverage, playMode) => {
+      set({ beverageMenuOpen: false });
+      const meta = BEVERAGE_CATALOG[beverage];
+
+      if (playMode === 'multiplayer') {
+        const socket = getActiveSocket();
+        if (!socket || !socket.connected) return;
+        socket.emit('tea:order_beverage', { beverage }, (ack) => {
+          if (!ack.ok) {
+            useCafeStore.getState().showToast(ack.error);
+          }
+        });
+        return;
+      }
+
+      // Solo mod yerel çaycı servisi
+      const state = get();
+      const cafe = useCafeStore.getState();
+      const next: WorldPropsState = {
+        teapot: { ...state.props.teapot },
+        tray: { ...state.props.tray },
+        glasses: state.props.glasses.map((g) => ({ ...g })),
+      };
+
+      let targetSlotId: string | null = null;
+      let targetGlass: TeaCupState | undefined;
+
+      if (cafe.posture === 'SEATED' && cafe.activeTable === 'okey' && cafe.activeSeatIndex !== null) {
+        targetSlotId = `okey_coaster_${cafe.activeSeatIndex}`;
+        targetGlass = next.glasses.find(
+          (g) => g.location === 'surface' && g.surfaceSlotId === targetSlotId
+        );
+      } else if (cafe.posture === 'SEATED' && cafe.activeTable === 'tavla') {
+        targetSlotId = 'side_north_0';
+        targetGlass = next.glasses.find(
+          (g) => g.location === 'surface' && g.surfaceSlotId === targetSlotId
+        );
+      } else if (state.localHeldItem?.kind === 'tea_glass') {
+        targetGlass = next.glasses.find((g) => g.id === state.localHeldItem?.id);
+      }
+
+      if (!targetGlass) {
+        targetGlass =
+          next.glasses.find((g) => g.location !== 'held' && g.fillLevel <= 0.05) ??
+          next.glasses.find((g) => g.location === 'counter') ??
+          next.glasses.find((g) => g.location !== 'held');
+      }
+
+      if (!targetGlass) {
+        cafe.showToast('Şu an boş bardak bulunamadı.');
+        return;
+      }
+
+      targetGlass.beverage = beverage;
+      targetGlass.fillLevel = 1;
+      targetGlass.temperature = 92;
+
+      let nextHeld = state.localHeldItem;
+      if (targetSlotId) {
+        targetGlass.location = 'surface';
+        targetGlass.holderId = null;
+        targetGlass.surfaceSlotId = targetSlotId;
+      } else if (!state.localHeldItem) {
+        targetGlass.location = 'held';
+        targetGlass.holderId = 'local_solo_player';
+        targetGlass.surfaceSlotId = null;
+        nextHeld = { kind: 'tea_glass', id: targetGlass.id };
+      }
+
+      const soundPos: [number, number, number] =
+        targetSlotId !== null
+          ? getSlotPosition(targetSlotId)
+          : cafe.activeTable === 'okey' && cafe.activeSeatIndex !== null
+            ? [...OKEY_SEATS[cafe.activeSeatIndex]!.chairPosition]
+            : [...transientMotion.position];
+
+      soundManager.play('glass_clink', soundPos, 0.9);
+      const feedMsg = `${meta.emoji} Çaycı Hüseyin Usta ${meta.label} servis etti!`;
+      pushFeed(feedMsg);
+      cafe.showToast(`${meta.emoji} ${meta.label} hazır! ${cafe.posture === 'SEATED' ? '[T] ile yudumlayabilirsin.' : '[F] ile yudumlayabilirsin.'}`);
+      set({ props: next, localHeldItem: nextHeld });
     },
 
     slapPlayer: (targetPlayerId, targetName, targetPosition, playMode) => {

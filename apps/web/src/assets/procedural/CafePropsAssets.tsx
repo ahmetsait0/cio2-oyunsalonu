@@ -8,7 +8,7 @@ import {
   getDoorGlassTexture,
   getMarbleTexture,
   getNewspaperTexture,
-  getPaintingTexture,
+  getRealPaintingTexture,
   getTavlaTexture,
   getWallClockTexture,
   type PaintingVariant,
@@ -315,7 +315,7 @@ export function WallShelfProcedural({ variant }: AssetRenderProps) {
  */
 export function PaintingFrameProcedural({ variant }: AssetRenderProps) {
   const artKey = (variant as PaintingVariant | undefined) ?? 'bosphorus';
-  const artTex = useMemo(() => getPaintingTexture(artKey), [artKey]);
+  const artTex = useMemo(() => getRealPaintingTexture(artKey), [artKey]);
 
   return (
     <group name={`painting_${artKey}`}>

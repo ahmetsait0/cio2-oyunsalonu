@@ -4,6 +4,7 @@ import express from 'express';
 import { Server } from 'socket.io';
 import type { GameAction } from '@kafe101/okey-engine';
 import {
+  chatSendSchema,
   okeyActionSchema,
   posePacketSchema,
   propPickupSchema,
@@ -17,7 +18,10 @@ import {
   sitSchema,
   socialEmoteSchema,
   socialSlapSchema,
+  tavlaMoveSchema,
+  tavlaSitSchema,
   teaOfferSchema,
+  teaOrderSchema,
   teaPourSchema,
   teaSipSchema,
   type ClientToServerEvents,
@@ -193,6 +197,10 @@ export function createKafeServer(options?: KafeServerOptions): KafeServerInstanc
           turnDeadlineMs: joined.room.getPublicState().turnDeadlineMs,
         });
       }
+      const tavlaState = joined.room.getTavlaPublicState();
+      if (tavlaState) {
+        socket.emit('tavla:state', tavlaState);
+      }
     });
 
     socket.on('room:leave', (ack) => {
@@ -366,6 +374,101 @@ export function createKafeServer(options?: KafeServerOptions): KafeServerInstanc
         return;
       }
       safeAck(ack, membership.room.sendQuickEmote(membership.playerId, parsed.data.emoteId));
+    });
+
+    socket.on('tea:order_beverage', (payload, ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      const parsed = teaOrderSchema.safeParse(payload);
+      if (!parsed.success) {
+        safeAck(ack, { ok: false, error: 'Geçersiz içecek siparişi.' });
+        return;
+      }
+      safeAck(ack, membership.room.orderBeverage(membership.playerId, parsed.data.beverage));
+    });
+
+    socket.on('chat:send', (payload, ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      const parsed = chatSendSchema.safeParse(payload);
+      if (!parsed.success) {
+        safeAck(ack, {
+          ok: false,
+          error: parsed.error.issues[0]?.message ?? 'Geçersiz sohbet mesajı.',
+        });
+        return;
+      }
+      safeAck(ack, membership.room.sendChatMessage(membership.playerId, parsed.data.text));
+    });
+
+    socket.on('tavla:sit', (payload, ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      const parsed = tavlaSitSchema.safeParse(payload);
+      if (!parsed.success) {
+        safeAck(ack, { ok: false, error: 'Geçersiz tavla koltuğu.' });
+        return;
+      }
+      safeAck(ack, membership.room.tavlaSit(membership.playerId, parsed.data.seatIndex));
+    });
+
+    socket.on('tavla:stand', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      safeAck(ack, membership.room.tavlaStand(membership.playerId));
+    });
+
+    socket.on('tavla:start_vs_bot', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      safeAck(ack, membership.room.tavlaStartVsBot(membership.playerId));
+    });
+
+    socket.on('tavla:roll_dice', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      safeAck(ack, membership.room.tavlaRollDice(membership.playerId));
+    });
+
+    socket.on('tavla:move', (payload, ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      const parsed = tavlaMoveSchema.safeParse(payload);
+      if (!parsed.success) {
+        safeAck(ack, { ok: false, error: 'Geçersiz tavla hamlesi.' });
+        return;
+      }
+      safeAck(ack, membership.room.tavlaMove(membership.playerId, parsed.data));
+    });
+
+    socket.on('tavla:new_game', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      safeAck(ack, membership.room.tavlaNewGame(membership.playerId));
     });
 
     socket.on('okey:roll_dice', (ack) => {

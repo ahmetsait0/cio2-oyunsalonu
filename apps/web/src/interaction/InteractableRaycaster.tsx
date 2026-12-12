@@ -34,8 +34,14 @@ export function InteractableRaycaster() {
   useFrame(() => {
     const state = useCafeStore.getState();
 
-    // Otururken, duraklatılmışken, adisyon açıkken veya henüz kahveye girilmemişken merkez FPS raycast'i kapatılır
-    if (!state.hasEnteredCafe || state.posture !== 'STANDING' || state.isPaused || state.scorepadOpen) {
+    // Otururken, duraklatılmışken, adisyon veya içecek menüsü açıkken raycast kapatılır
+    if (
+      !state.hasEnteredCafe ||
+      state.posture !== 'STANDING' ||
+      state.isPaused ||
+      state.scorepadOpen ||
+      useSocialStore.getState().beverageMenuOpen
+    ) {
       currentTargetRef.current = null;
       if (state.hoveredPrompt !== null) {
         state.setHoveredPrompt(null);
@@ -109,7 +115,15 @@ export function InteractableRaycaster() {
       }
 
       const state = useCafeStore.getState();
-      if (!state.hasEnteredCafe || state.posture !== 'STANDING' || state.isPaused || state.scorepadOpen) return;
+      if (
+        !state.hasEnteredCafe ||
+        state.posture !== 'STANDING' ||
+        state.isPaused ||
+        state.scorepadOpen ||
+        useSocialStore.getState().beverageMenuOpen
+      ) {
+        return;
+      }
 
       const target = currentTargetRef.current;
       if (!target) return;

@@ -1,13 +1,18 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { io as createClient, type Socket } from 'socket.io-client';
-import type {
-  ClientToServerEvents,
-  EmoteEventPayload,
-  RoomPublicState,
-  ServerToClientEvents,
-  SlapEventPayload,
-  TeaOfferEventPayload,
-  WorldPropsState,
+import {
+  applyTavlaMove,
+  createInitialTavlaState,
+  getLegalTavlaMoves,
+  rollTavlaDice,
+  type ClientToServerEvents,
+  type EmoteEventPayload,
+  type RoomPublicState,
+  type ServerToClientEvents,
+  type SlapEventPayload,
+  type TavlaPublicState,
+  type TeaOfferEventPayload,
+  type WorldPropsState,
 } from '@kafe101/shared';
 import type { PlayerSeatIndex, SanitizedGameState } from '@kafe101/okey-engine';
 import { createKafeServer, type KafeServerInstance } from '../server';
@@ -297,21 +302,30 @@ describe('Authoritative Multiplayer Server & Spatial Signaling', () => {
     expect(rejoinRes.gameState?.players[0].hand?.map((t) => t.id)).toEqual(originalHandIds);
   });
 
-  it('auto-plays safe move when standing/idle player exceeds turn timeout so game never deadlocks', async () => {
+  it('waits and emits turn_warning for connected overdue player, and auto-plays only when disconnected', async () => {
     const { port } = await bootTestServer({
       diceSettleMs: 25,
       botStepMs: 40,
-      turnTimeoutMs: 180,
+      turnTimeoutMs: 140,
+      turnWarningRepeatMs: 90,
       disconnectedTurnTimeoutMs: 120,
     });
     const c1 = await connectClient(port);
-    clients.push(c1);
+    const c2 = await connectClient(port);
+    clients.push(c1, c2);
 
     const createRes = await c1.emitWithAck('room:create', { playerName: 'Ahmet' });
     if (!createRes.ok) throw new Error(createRes.error);
+    await c2.emitWithAck('room:join', { roomCode: createRes.roomCode, playerName: 'Mehmet' });
 
     await c1.emitWithAck('world:sit', { seatIndex: 0 });
+    await c2.emitWithAck('world:sit', { seatIndex: 1 });
     await c1.emitWithAck('room:start_with_bots');
+
+    let latestSnap: SanitizedGameState | null = null;
+    c2.on('okey:snapshot', (p: { state: SanitizedGameState }) => {
+      latestSnap = p.state;
+    });
 
     const seat0TurnPromise = waitForEvent<{ state: SanitizedGameState }>(
       c1,
@@ -319,24 +333,33 @@ describe('Authoritative Multiplayer Server & Spatial Signaling', () => {
       (p) => p.state.phase === 'PLAYING' && p.state.turn?.activeSeat === 0
     );
     await c1.emitWithAck('okey:roll_dice');
-    const seat0Turn = await seat0TurnPromise;
-    const initialTurnNumber = seat0Turn.state.turn!.turnNumber;
+    await seat0TurnPromise;
 
-    // Oyuncu masadan kalkıp kahveye yürüsün ve hamle yapmasın
-    const standAck = await c1.emitWithAck('world:stand');
-    expect(standAck.ok).toBe(true);
-
-    // Timeout (180ms) dolunca sunucu otomatik SAFE_FALLBACK hamlesi yapıp sırayı ilerletmeli
-    const nextTurn = await waitForEvent<{ state: SanitizedGameState }>(
-      c1,
-      'okey:snapshot',
-      (p) =>
-        p.state.phase === 'PLAYING' &&
-        (p.state.turn?.turnNumber ?? 0) > initialTurnNumber &&
-        p.state.turn?.activeSeat !== 0,
+    // Bağlı oyuncu süresi dolduğunda otomatik hamle yapılmaz; oynaması beklenir ve uyarı sesi gönderilir
+    const warningPromise = waitForEvent<{ seat: number; playerName: string }>(
+      c2,
+      'okey:turn_warning',
+      undefined,
       3000
     );
-    expect(nextTurn.state.turn?.activeSeat).not.toBe(0);
+    const warning = await warningPromise;
+    expect(warning.seat).toBe(0);
+    expect(warning.playerName).toBe('Ahmet');
+
+    // Sıra hâlâ koltuk 0'da bekleniyor olmalı
+    await new Promise((r) => setTimeout(r, 120));
+    expect((latestSnap as SanitizedGameState | null)?.turn?.activeSeat).toBe(0);
+
+    // Ahmet bağlantısını koparırsa oyun kilitlenmemeli ve SAFE_FALLBACK devralmalı
+    const nextAfterDisconnect = waitForEvent<{ state: SanitizedGameState }>(
+      c2,
+      'okey:snapshot',
+      (p) => p.state.phase === 'PLAYING' && p.state.turn?.activeSeat !== 0,
+      3000
+    );
+    c1.disconnect();
+    const afterSnap = await nextAfterDisconnect;
+    expect(afterSnap.state.turn?.activeSeat).not.toBe(0);
   });
 
   it('broadcasts 20Hz pose snapshots and relays WebRTC signaling inside the room', async () => {
@@ -632,5 +655,78 @@ describe('Authoritative Multiplayer Server & Spatial Signaling', () => {
     // CRITICAL-05: Boş kalan aktif oda TTL sonunda bellekten ve zamanlayıcılardan temizlenmeli
     await new Promise((r) => setTimeout(r, 200));
     expect(server.roomManager.getRoomCount()).toBe(0);
+  });
+
+  it('serves beverages via waiter, broadcasts room chat, and runs authoritative Turkish Tavla', async () => {
+    // 1) Saf Tavla motoru kural kontrolü
+    const tavla = createInitialTavlaState('Ahmet', 'Bot', true);
+    const rolled = rollTavlaDice(tavla, 3, 1);
+    const legal = getLegalTavlaMoves(rolled);
+    expect(legal.length).toBeGreaterThan(0);
+    const m1 = legal.find((m) => m.from === 7 && m.to === 4 && m.die === 3);
+    expect(m1).toBeDefined();
+    const afterM1 = applyTavlaMove(rolled, m1!);
+    expect(afterM1.ok).toBe(true);
+    if (afterM1.ok) {
+      expect(afterM1.state.points[4]).toBe(1);
+    }
+
+    // 2) Multiplayer çaycı sipariş, canlı sohbet ve Tavla akışı
+    const { port } = await bootTestServer({ tavlaBotStepMs: 40 });
+    const c1 = await connectClient(port);
+    const c2 = await connectClient(port);
+    clients.push(c1, c2);
+
+    const createRes = await c1.emitWithAck('room:create', { playerName: 'Ahmet' });
+    if (!createRes.ok) throw new Error(createRes.error);
+    await c2.emitWithAck('room:join', { roomCode: createRes.roomCode, playerName: 'Mehmet' });
+
+    // Sohbet testi
+    const chatPromise = waitForEvent<{ senderName: string; text: string; kind: string }>(
+      c2,
+      'chat:message',
+      (m) => m.kind === 'player'
+    );
+    const chatAck = await c1.emitWithAck('chat:send', { text: 'Selam beyler, iki oralet gelsin!' });
+    expect(chatAck.ok).toBe(true);
+    const receivedChat = await chatPromise;
+    expect(receivedChat.senderName).toBe('Ahmet');
+    expect(receivedChat.text).toBe('Selam beyler, iki oralet gelsin!');
+
+    // Çaycıdan oralet siparişi
+    const servedPromise = waitForEvent<{ beverage: string; targetName: string }>(
+      c2,
+      'tea:waiter_served'
+    );
+    const orderAck = await c1.emitWithAck('tea:order_beverage', { beverage: 'oralet_banana' });
+    expect(orderAck.ok).toBe(true);
+    const served = await servedPromise;
+    expect(served.beverage).toBe('oralet_banana');
+    expect(served.targetName).toBe('Ahmet');
+
+    // Tavla masasına otur + botla başlat + zar at + hamle yap
+    const tavlaSitAck = await c1.emitWithAck('tavla:sit', { seatIndex: 0 });
+    expect(tavlaSitAck.ok).toBe(true);
+
+    const botStatePromise = waitForEvent<TavlaPublicState | null>(
+      c1,
+      'tavla:state',
+      (s) => Boolean(s && s.phase === 'ROLLING' && s.vsBot)
+    );
+    const startBotAck = await c1.emitWithAck('tavla:start_vs_bot');
+    expect(startBotAck.ok).toBe(true);
+    await botStatePromise;
+
+    const movingPromise = waitForEvent<TavlaPublicState | null>(
+      c1,
+      'tavla:state',
+      (s) => Boolean(s && s.phase === 'MOVING' && s.turn === 'white' && s.legalMoves.length > 0)
+    );
+    const rollAck = await c1.emitWithAck('tavla:roll_dice');
+    expect(rollAck.ok).toBe(true);
+    const movingState = await movingPromise;
+
+    const moveAck = await c1.emitWithAck('tavla:move', movingState!.legalMoves[0]!);
+    expect(moveAck.ok).toBe(true);
   });
 });

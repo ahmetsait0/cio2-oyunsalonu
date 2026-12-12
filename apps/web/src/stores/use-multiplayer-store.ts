@@ -7,6 +7,7 @@ import {
   type RemotePoseEntry,
   type RoomJoinAck,
   type RoomPublicState,
+  type TavlaPublicState,
 } from '@kafe101/shared';
 import {
   clearRoomSession,
@@ -22,6 +23,7 @@ import { resolveServerConfig } from '@/lib/server-connection';
 import { soundManager } from '@/lib/sound-manager';
 import { spatialVoiceManager } from '@/lib/spatial-voice';
 import { useCafeStore } from './use-cafe-store';
+import { useChatStore } from './use-chat-store';
 import { useSocialStore } from './use-social-store';
 import { clearRemotePoses, pushRemotePosesSnapshot } from './use-transient-store';
 import { useVoiceStore } from './use-voice-store';
@@ -100,6 +102,21 @@ async function triggerOkeyDiceVisual(rolledByName: string): Promise<void> {
 async function resetOkeyClient(): Promise<void> {
   const { useOkeyStore } = await import('./use-okey-store');
   useOkeyStore.getState().resetOkeyGame();
+}
+
+async function syncTavlaSnapshot(state: TavlaPublicState | null): Promise<void> {
+  const { useTavlaStore } = await import('./use-tavla-store');
+  useTavlaStore.getState().applyServerTavlaState(state);
+}
+
+async function resetTavlaClient(): Promise<void> {
+  const { useTavlaStore } = await import('./use-tavla-store');
+  useTavlaStore.getState().resetTavla();
+}
+
+async function setOkeyTurnOverdue(seat: PlayerSeatIndex, playerName: string): Promise<void> {
+  const { useOkeyStore } = await import('./use-okey-store');
+  useOkeyStore.getState().setTurnOverdue({ seat, playerName });
 }
 
 function attachSocketListeners(
@@ -206,6 +223,19 @@ function attachSocketListeners(
     useCafeStore.getState().showToast(payload.message);
   });
 
+  socket.on('okey:turn_warning', (payload) => {
+    soundManager.play('turn_warning', undefined, 0.95);
+    void setOkeyTurnOverdue(payload.seat, payload.playerName);
+    const meSeat = get().room?.players.find((p) => p.playerId === get().localPlayerId)?.seatIndex;
+    useCafeStore
+      .getState()
+      .showToast(
+        meSeat === payload.seat
+          ? '⏰ Sıra sende! Lütfen hamleni yap.'
+          : `⏰ ${payload.playerName} oynaması bekleniyor!`
+      );
+  });
+
   socket.on('rtc:voice_state', (payload) => {
     useVoiceStore.getState().setPeerVoiceState(payload.playerId, {
       speaking: payload.speaking,
@@ -230,12 +260,24 @@ function attachSocketListeners(
     useSocialStore.getState().handleServerTeaOffered(payload);
   });
 
+  socket.on('tea:waiter_served', (payload) => {
+    useSocialStore.getState().handleServerWaiterServed(payload, get().localPlayerId);
+  });
+
   socket.on('social:slapped', (payload) => {
     useSocialStore.getState().handleServerSlapped(payload, get().localPlayerId);
   });
 
   socket.on('social:emoted', (payload) => {
     useSocialStore.getState().handleServerEmoted(payload, get().localPlayerId);
+  });
+
+  socket.on('chat:message', (payload) => {
+    useChatStore.getState().receiveMessage(payload);
+  });
+
+  socket.on('tavla:state', (payload) => {
+    void syncTavlaSnapshot(payload);
   });
 }
 
@@ -331,13 +373,18 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
 
     useCafeStore.setState({
       posture: 'STANDING',
+      activeTable: 'none',
       activeSeatIndex: null,
+      activeTavlaSeat: null,
+      chatInputFocused: false,
       doorOpen: false,
       hoveredPrompt: null,
     });
     useSocialStore.getState().resetSocialState();
+    useChatStore.getState().resetChat();
     useCafeStore.getState().enterCafe();
     void resetOkeyClient();
+    void resetTavlaClient();
   },
 
   createRoom: async (playerName) => {
@@ -521,11 +568,16 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
       isPaused: false,
       isPointerLocked: false,
       posture: 'STANDING',
+      activeTable: 'none',
       activeSeatIndex: null,
+      activeTavlaSeat: null,
+      chatInputFocused: false,
       doorOpen: false,
       hoveredPrompt: null,
     });
+    useChatStore.getState().resetChat();
     void resetOkeyClient();
+    void resetTavlaClient();
   },
 
   requestSit: async (seatIndex) => {
