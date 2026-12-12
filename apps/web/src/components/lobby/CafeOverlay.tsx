@@ -146,7 +146,7 @@ export function CafeOverlay() {
     const clean = playerName.trim() || 'Misafir';
     persistName(clean);
     startSoloMode(clean);
-    requestAnimationFrame(() => tryRequestPointerLockForStanding());
+    tryRequestPointerLockForStanding();
   }, [persistName, playerName, startSoloMode]);
 
   const handleCreateRoom = useCallback(async () => {

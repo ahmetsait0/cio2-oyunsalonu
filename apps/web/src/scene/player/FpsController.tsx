@@ -2,7 +2,6 @@
 
 import { useEffect, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { PointerLockControls } from '@react-three/drei';
 import { CapsuleCollider, RigidBody, type RapierRigidBody } from '@react-three/rapier';
 import * as THREE from 'three';
 import { CAFE_PROPS, INTERACTION_CONSTANTS, OKEY_SEATS } from '@kafe101/shared';
@@ -31,10 +30,7 @@ export function FpsController() {
   const { camera, gl } = useThree();
   const bodyRef = useRef<RapierRigidBody>(null);
   const posture = useCafeStore((s) => s.posture);
-  const isPaused = useCafeStore((s) => s.isPaused);
-  const scorepadOpen = useCafeStore((s) => s.scorepadOpen);
   const hasEnteredCafe = useCafeStore((s) => s.hasEnteredCafe);
-  const mouseSensitivity = useSettingsStore((s) => s.mouseSensitivity);
 
   // Tuş durumları
   const keysRef = useRef<Record<string, boolean>>({});
@@ -234,36 +230,49 @@ export function FpsController() {
         return;
       }
 
-      // Ayaktayken sürükleyerek kamera döndürme yedeği
+      // Ayaktayken fare ile bakış (Pointer Lock aktifse doğrudan movementX/Y, değilse sürükleme yedeği)
       if (
-        dragState.active &&
         st.posture === 'STANDING' &&
         st.hasEnteredCafe &&
         !st.isPaused &&
         !st.scorepadOpen
       ) {
         const isLocked = document.pointerLockElement === gl.domElement;
-        if (isLocked && (e.movementX !== 0 || e.movementY !== 0)) {
-          dragState.lastX = e.clientX;
-          dragState.lastY = e.clientY;
+        if (isLocked) {
+          const dx = THREE.MathUtils.clamp(e.movementX || 0, -250, 250);
+          const dy = THREE.MathUtils.clamp(e.movementY || 0, -250, 250);
+          if (dx !== 0 || dy !== 0) {
+            const sens = 0.0022 * useSettingsStore.getState().mouseSensitivity;
+            tempEuler.current.setFromQuaternion(camera.quaternion, 'YXZ');
+            tempEuler.current.y -= dx * sens;
+            tempEuler.current.x = THREE.MathUtils.clamp(
+              tempEuler.current.x - dy * sens,
+              -Math.PI * 0.44,
+              Math.PI * 0.44
+            );
+            tempEuler.current.z = 0;
+            camera.quaternion.setFromEuler(tempEuler.current);
+          }
           return;
         }
 
-        const dx = isLocked ? e.clientX - dragState.lastX : e.movementX || e.clientX - dragState.lastX;
-        const dy = isLocked ? e.clientY - dragState.lastY : e.movementY || e.clientY - dragState.lastY;
-        dragState.lastX = e.clientX;
-        dragState.lastY = e.clientY;
+        if (dragState.active) {
+          const dx = e.clientX - dragState.lastX;
+          const dy = e.clientY - dragState.lastY;
+          dragState.lastX = e.clientX;
+          dragState.lastY = e.clientY;
 
-        const sens = 0.004 * useSettingsStore.getState().mouseSensitivity;
-        tempEuler.current.setFromQuaternion(camera.quaternion, 'YXZ');
-        tempEuler.current.y -= dx * sens;
-        tempEuler.current.x = THREE.MathUtils.clamp(
-          tempEuler.current.x - dy * sens,
-          -Math.PI * 0.44,
-          Math.PI * 0.44
-        );
-        tempEuler.current.z = 0;
-        camera.quaternion.setFromEuler(tempEuler.current);
+          const sens = 0.004 * useSettingsStore.getState().mouseSensitivity;
+          tempEuler.current.setFromQuaternion(camera.quaternion, 'YXZ');
+          tempEuler.current.y -= dx * sens;
+          tempEuler.current.x = THREE.MathUtils.clamp(
+            tempEuler.current.x - dy * sens,
+            -Math.PI * 0.44,
+            Math.PI * 0.44
+          );
+          tempEuler.current.z = 0;
+          camera.quaternion.setFromEuler(tempEuler.current);
+        }
       }
     };
 
@@ -631,14 +640,6 @@ export function FpsController() {
       >
         <CapsuleCollider args={[0.52, 0.3]} friction={0} restitution={0} />
       </RigidBody>
-
-      {/* Sürekli mount edilerek pointerlockchange olaylarının hiç kaçırılmaması sağlanır */}
-      <PointerLockControls
-        makeDefault={false}
-        selector="#pointer-lock-manual-only"
-        pointerSpeed={mouseSensitivity}
-        enabled={posture === 'STANDING' && !isPaused && !scorepadOpen}
-      />
     </>
   );
 }
