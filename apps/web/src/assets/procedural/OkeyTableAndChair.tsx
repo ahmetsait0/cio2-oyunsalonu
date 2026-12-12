@@ -3,6 +3,7 @@
 import { useMemo } from 'react';
 import { getGreenFeltTexture } from '../textures';
 import type { AssetRenderProps } from '../registry';
+import { KahvehaneSandalyesi } from './KahvehaneSandalyesi';
 
 /**
  * Ortadaki 4 kişilik yeşil çuhalı ahşap 101 Okey masası + 4 adet ahşap ıstaka.
@@ -89,83 +90,18 @@ export function OkeyTableProcedural(_props: AssetRenderProps) {
 }
 
 /**
- * Klasik Türk kahvehanesi ahşap sandalyesi.
- * Yerel koordinatta -Z yönüne bakar (sırtlık +Z tarafındadır).
+ * Klasik Türk kahvehanesi ahşap sandalyesi (`KahvehaneSandalyesi`).
+ * Yerel koordinatta -Z yönüne bakar (sırtlık +Z tarafındadır; bu nedenle +Y ekseninde Math.PI döndürülür).
  */
 export function ChairProcedural({ variant }: AssetRenderProps) {
-  const cushionColor = variant === 'side' ? '#633824' : '#6c2420';
-  const woodColor = variant === 'side' ? '#51311c' : '#5b361e';
-
-  const legs: [number, number][] = [
-    [-0.19, -0.19],
-    [0.19, -0.19],
-    [-0.19, 0.19],
-    [0.19, 0.19],
-  ];
+  const isSide = variant === 'side';
 
   return (
-    <group name="chair_procedural">
-      {/* 4 Sandalye Ayağı */}
-      {legs.map(([lx, lz], idx) => (
-        <mesh key={idx} position={[lx, 0.225, lz]} castShadow receiveShadow>
-          <cylinderGeometry args={[0.02, 0.016, 0.45, 10]} />
-          <meshStandardMaterial color={woodColor} roughness={0.55} />
-        </mesh>
-      ))}
-
-      {/* Alt Destek Çıtaları */}
-      <mesh position={[0, 0.14, 0.19]} castShadow>
-        <boxGeometry args={[0.38, 0.024, 0.024]} />
-        <meshStandardMaterial color={woodColor} roughness={0.58} />
-      </mesh>
-      <mesh position={[0, 0.14, -0.19]} castShadow>
-        <boxGeometry args={[0.38, 0.024, 0.024]} />
-        <meshStandardMaterial color={woodColor} roughness={0.58} />
-      </mesh>
-      <mesh position={[-0.19, 0.16, 0]} castShadow>
-        <boxGeometry args={[0.024, 0.024, 0.38]} />
-        <meshStandardMaterial color={woodColor} roughness={0.58} />
-      </mesh>
-      <mesh position={[0.19, 0.16, 0]} castShadow>
-        <boxGeometry args={[0.024, 0.024, 0.38]} />
-        <meshStandardMaterial color={woodColor} roughness={0.58} />
-      </mesh>
-
-      {/* Oturma Tablası */}
-      <mesh position={[0, 0.455, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.45, 0.036, 0.45]} />
-        <meshStandardMaterial color={woodColor} roughness={0.48} />
-      </mesh>
-
-      {/* Bordo Kadife / Suni Deri Minder */}
-      <mesh position={[0, 0.482, -0.005]} castShadow receiveShadow>
-        <boxGeometry args={[0.39, 0.028, 0.39]} />
-        <meshStandardMaterial color={cushionColor} roughness={0.82} />
-      </mesh>
-
-      {/* Sırtlık Yan Dikmeleri (+Z tarafında) */}
-      <mesh position={[-0.19, 0.71, 0.21]} rotation={[0.08, 0, 0]} castShadow>
-        <cylinderGeometry args={[0.02, 0.022, 0.5, 10]} />
-        <meshStandardMaterial color={woodColor} roughness={0.52} />
-      </mesh>
-      <mesh position={[0.19, 0.71, 0.21]} rotation={[0.08, 0, 0]} castShadow>
-        <cylinderGeometry args={[0.02, 0.022, 0.5, 10]} />
-        <meshStandardMaterial color={woodColor} roughness={0.52} />
-      </mesh>
-
-      {/* Üst Sırtlık Kirişi */}
-      <mesh position={[0, 0.93, 0.23]} rotation={[0.08, 0, 0]} castShadow>
-        <boxGeometry args={[0.43, 0.085, 0.028]} />
-        <meshStandardMaterial color={woodColor} roughness={0.46} />
-      </mesh>
-
-      {/* Dikey Sırt Çıtaları */}
-      {[-0.1, 0, 0.1].map((sx, idx) => (
-        <mesh key={idx} position={[sx, 0.7, 0.215]} rotation={[0.08, 0, 0]} castShadow>
-          <boxGeometry args={[0.036, 0.38, 0.018]} />
-          <meshStandardMaterial color={woodColor} roughness={0.5} />
-        </mesh>
-      ))}
-    </group>
+    <KahvehaneSandalyesi
+      rotation={[0, Math.PI, 0]}
+      variant={isSide ? 'ceviz' : 'vernikli'}
+      hasCushion
+      cushionColor={isSide ? '#633824' : '#6c2420'}
+    />
   );
 }

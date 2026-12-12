@@ -7,6 +7,7 @@ import { BEVERAGE_CATALOG, type BeverageType } from '@kafe101/shared';
 import { GRAPHICS_PRESETS, useSettingsStore } from '@/stores/use-settings-store';
 import { getMarbleTexture, getWainscotingTexture } from '../textures';
 import type { AssetRenderProps } from '../registry';
+import { KahvehaneSemaveri } from './KahvehaneSemaveri';
 
 let sharedGlassGeo: THREE.LatheGeometry | null = null;
 let sharedLiquidGeo: THREE.LatheGeometry | null = null;
@@ -78,39 +79,15 @@ export function TeaCounterProcedural(_props: AssetRenderProps) {
         <meshStandardMaterial map={marbleTex} roughness={0.35} />
       </mesh>
 
-      {/* Bakır Çay Kazanı / Semaver (Tezgâhın Kuzey Ucunda) */}
-      <group position={[-0.08, 0.935, -1.05]}>
-        {/* Kazan Alt Kaide */}
-        <mesh position={[0, 0.05, 0]} castShadow>
-          <boxGeometry args={[0.52, 0.1, 0.52]} />
-          <meshStandardMaterial color="#3c2618" roughness={0.5} metalness={0.4} />
-        </mesh>
-        {/* Bakır Ana Gövde */}
-        <mesh position={[0, 0.34, 0]} castShadow>
-          <boxGeometry args={[0.46, 0.48, 0.46]} />
-          <meshStandardMaterial color="#b46636" roughness={0.28} metalness={0.82} />
-        </mesh>
-        {/* Pirinç Üst Kenarlık */}
-        <mesh position={[0, 0.59, 0]} castShadow>
-          <boxGeometry args={[0.49, 0.035, 0.49]} />
-          <meshStandardMaterial color="#d2a046" roughness={0.26} metalness={0.86} />
-        </mesh>
-        {/* Musluk */}
-        <mesh position={[0.26, 0.25, 0.08]} rotation={[0, 0, Math.PI / 2]}>
-          <cylinderGeometry args={[0.015, 0.015, 0.09, 10]} />
-          <meshStandardMaterial color="#d6a74b" roughness={0.25} metalness={0.88} />
-        </mesh>
-        {/* Isı Gösterge Işığı */}
-        <mesh position={[0.235, 0.14, -0.1]}>
-          <sphereGeometry args={[0.016, 10, 10]} />
-          <meshStandardMaterial color="#ff4726" emissive="#ff3300" emissiveIntensity={2.2} />
-        </mesh>
-        {/* Kazanın Üstündeki İkinci Küçük Demlik */}
-        <mesh position={[0, 0.67, 0]} castShadow>
-          <cylinderGeometry args={[0.09, 0.11, 0.14, 16]} />
-          <meshStandardMaterial color="#d59454" roughness={0.25} metalness={0.85} />
-        </mesh>
-      </group>
+      {/* Bakır Kahvehane Semaveri (Tezgâhın Kuzey Ucunda, musluk salona +X yönüne bakar) */}
+      <KahvehaneSemaveri
+        position={[-0.06, 0.933, -1.05]}
+        rotation={[0, Math.PI / 2, 0]}
+        scale={1.18}
+        variant="copper"
+        isLit
+        showTeapot
+      />
 
       {/* İstiflenmiş Çay Tabakları */}
       <group position={[0.14, 0.94, 0.72]}>

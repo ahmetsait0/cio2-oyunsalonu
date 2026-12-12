@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Physics } from '@react-three/rapier';
 import * as THREE from 'three';
+import { disposeKahvehaneSandalyesiResources } from '@/assets/procedural/KahvehaneSandalyesi';
 import { disposeTeaStationGeometries } from '@/assets/procedural/TeaStationAssets';
 import { disposeCachedTextures } from '@/assets/textures';
 import { disposeTileResources } from '@/scene/okey/TileTextures';
@@ -99,6 +100,7 @@ function SceneResourceManager() {
         disposeCachedTextures();
         disposeTileResources();
         disposeTeaStationGeometries();
+        disposeKahvehaneSandalyesiResources();
         gl.renderLists.dispose();
       }, 150);
     };
