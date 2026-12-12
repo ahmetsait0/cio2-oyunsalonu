@@ -11,6 +11,7 @@ import { getLeftSeatIndex, useOkeyStore } from '@/stores/use-okey-store';
 import { useCafeStore } from '@/stores/use-cafe-store';
 import { useMultiplayerStore } from '@/stores/use-multiplayer-store';
 import { requestSeatedCameraRecenter } from '@/stores/use-transient-store';
+import { TableMeldsVirtualScreen } from './TableMeldsVirtualScreen';
 
 const COLOR_BADGE: Record<TileColor, string> = {
   red: 'bg-red-600 text-white border-red-400',
@@ -77,6 +78,8 @@ export function OkeyHud() {
   const openHandRunsFromRack = useOkeyStore((s) => s.openHandRunsFromRack);
   const openHandPairsFromRack = useOkeyStore((s) => s.openHandPairsFromRack);
   const placeMeldsFromRack = useOkeyStore((s) => s.placeMeldsFromRack);
+  const layoffTile = useOkeyStore((s) => s.layoffTile);
+  const stealOkey = useOkeyStore((s) => s.stealOkey);
   const discardTile = useOkeyStore((s) => s.discardTile);
   const startNextRound = useOkeyStore((s) => s.startNextRound);
   const startNewMatch = useOkeyStore((s) => s.startNewMatch);
@@ -139,69 +142,96 @@ export function OkeyHud() {
   const canMeetPairThreshold = pairCount >= gameState.pairOpeningThreshold;
   const hasMustUse = Boolean(gameState.turn?.mustUseTileId);
   const mustUseTitle = hasMustUse ? 'Önce yandan aldığın taşı masaya inmelisin' : undefined;
+  const selectedTile =
+    selectedTileId && humanPlayer?.hand
+      ? humanPlayer.hand.find((t) => t.id === selectedTileId) ?? null
+      : null;
+  const canModifyTable = Boolean(
+    isHumanTurn &&
+      subPhase === 'AWAITING_ACTION_OR_DISCARD' &&
+      humanPlayer &&
+      humanPlayer.openedType !== null &&
+      (humanPlayer.openedType === 'runs' || gameState.config.pairOpenerCanLayoff)
+  );
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 select-none">
-      {/* === ÜST MİNİMAL BİLGİ ŞERİDİ (Sıradaki Oyuncu, Kalan Taş, Okey & [TAB] Adisyon) === */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="pointer-events-auto flex flex-wrap items-center gap-3 rounded-2xl border border-amber-300/25 bg-[#180f09]/82 px-3.5 py-2 text-xs text-amber-50 shadow-lg backdrop-blur-md">
-          <span className="font-bold text-amber-300">
-            El {gameState.roundIndex}/{gameState.config.totalRounds}
-          </span>
-          <span className="text-amber-200/45">·</span>
-          <span>
-            Sıra:{' '}
-            <strong className={isHumanTurn ? 'text-emerald-300' : 'text-amber-100'}>
-              {activeSeat !== null ? gameState.players[activeSeat].displayName : 'Masa'}
-            </strong>
-          </span>
-          <span className="text-amber-200/45">·</span>
-          <span>Kalan Taş: {gameState.deckRemainingCount}</span>
-
-          {gameState.indicatorTile &&
-            gameState.indicatorTile.color &&
-            gameState.indicatorTile.number && (
-              <>
-                <span className="text-amber-200/45">·</span>
-                <TilePill
-                  label="Gösterge:"
-                  spec={{
-                    color: gameState.indicatorTile.color,
-                    number: gameState.indicatorTile.number,
-                  }}
-                />
-              </>
-            )}
-
-          {gameState.okeySpec && <TilePill label="Okey:" spec={gameState.okeySpec} />}
-        </div>
-
-        {/* Sağ Üst Minimal Adisyon Tetikleyici */}
-        <button
-          type="button"
-          onClick={() => toggleScorepad()}
-          className="pointer-events-auto flex cursor-pointer items-center gap-2 rounded-2xl border border-amber-300/30 bg-[#180f09]/82 px-3.5 py-2 text-xs font-semibold text-amber-100 shadow-lg backdrop-blur-md transition hover:border-amber-300/60"
-        >
-          <span>📋 Adisyon / Puanlar</span>
-          <kbd className="rounded bg-amber-300/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-200">
-            TAB
-          </kbd>
-        </button>
-      </div>
-
-      {/* Orta Üst: Son Hamle & Sıra Durumu */}
-      {actionLog && (
-        <div className="mx-auto mt-1 rounded-full border border-amber-300/20 bg-[#180f09]/75 px-4 py-1 text-xs text-amber-100/90 shadow backdrop-blur-sm">
-          {isHumanTurn && (
-            <span className="mr-2 font-bold text-amber-300">
-              {subPhase === 'AWAITING_DRAW'
-                ? '● Sıra Sende (Ortadan veya Soldan Çek)'
-                : '● Sıra Sende (Aç / İşle / Sağ Alana At)'}
+      {/* === ÜST BÖLGE: BİLGİ ŞERİDİ + SON HAMLE + MASA SANAL EKRANI === */}
+      <div className="flex flex-col items-stretch">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-3 rounded-2xl border border-amber-300/25 bg-[#180f09]/82 px-3.5 py-2 text-xs text-amber-50 shadow-lg backdrop-blur-md">
+            <span className="font-bold text-amber-300">
+              El {gameState.roundIndex}/{gameState.config.totalRounds}
             </span>
-          )}
-          <span className="text-amber-200/75">{actionLog}</span>
+            <span className="text-amber-200/45">·</span>
+            <span>
+              Sıra:{' '}
+              <strong className={isHumanTurn ? 'text-emerald-300' : 'text-amber-100'}>
+                {activeSeat !== null ? gameState.players[activeSeat].displayName : 'Masa'}
+              </strong>
+            </span>
+            <span className="text-amber-200/45">·</span>
+            <span>Kalan Taş: {gameState.deckRemainingCount}</span>
+
+            {gameState.indicatorTile &&
+              gameState.indicatorTile.color &&
+              gameState.indicatorTile.number && (
+                <>
+                  <span className="text-amber-200/45">·</span>
+                  <TilePill
+                    label="Gösterge:"
+                    spec={{
+                      color: gameState.indicatorTile.color,
+                      number: gameState.indicatorTile.number,
+                    }}
+                  />
+                </>
+              )}
+
+            {gameState.okeySpec && <TilePill label="Okey:" spec={gameState.okeySpec} />}
+          </div>
+
+          {/* Sağ Üst Minimal Adisyon Tetikleyici */}
+          <button
+            type="button"
+            onClick={() => toggleScorepad()}
+            className="pointer-events-auto flex cursor-pointer items-center gap-2 rounded-2xl border border-amber-300/30 bg-[#180f09]/82 px-3.5 py-2 text-xs font-semibold text-amber-100 shadow-lg backdrop-blur-md transition hover:border-amber-300/60"
+          >
+            <span>📋 Adisyon / Puanlar</span>
+            <kbd className="rounded bg-amber-300/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-200">
+              TAB
+            </kbd>
+          </button>
         </div>
-      )}
+
+        {/* Orta Üst: Son Hamle & Sıra Durumu */}
+        {actionLog && (
+          <div className="mx-auto mt-1 rounded-full border border-amber-300/20 bg-[#180f09]/75 px-4 py-1 text-xs text-amber-100/90 shadow backdrop-blur-sm">
+            {isHumanTurn && (
+              <span className="mr-2 font-bold text-amber-300">
+                {subPhase === 'AWAITING_DRAW'
+                  ? '● Sıra Sende (Ortadan veya Soldan Çek)'
+                  : '● Sıra Sende (Aç / İşle / Sağ Alana At)'}
+              </span>
+            )}
+            <span className="text-amber-200/75">{actionLog}</span>
+          </div>
+        )}
+
+        {/* Masaya Açılan Taşların Net Sanal Ekranı (Masanın Tam Üzerinde) */}
+        {gameState.phase === 'PLAYING' && (
+          <TableMeldsVirtualScreen
+            melds={gameState.tableMelds}
+            players={gameState.players}
+            humanSeat={humanSeat}
+            okeySpec={gameState.okeySpec}
+            selectedTile={selectedTile}
+            canModifyTable={canModifyTable}
+            onLayoff={layoffTile}
+            onStealOkey={stealOkey}
+          />
+        )}
+      </div>
 
       {/* === TUR SONU / MAÇ SONU SKOR TABLOSU (YAZBOZ) === */}
       {(gameState.phase === 'ROUND_END' || gameState.phase === 'MATCH_END') &&
