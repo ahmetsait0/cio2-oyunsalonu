@@ -319,7 +319,6 @@ describe('Authoritative Multiplayer Server & Spatial Signaling', () => {
     await c2.emitWithAck('room:join', { roomCode: createRes.roomCode, playerName: 'Mehmet' });
 
     await c1.emitWithAck('world:sit', { seatIndex: 0 });
-    await c2.emitWithAck('world:sit', { seatIndex: 1 });
     await c1.emitWithAck('room:start_with_bots');
 
     let latestSnap: SanitizedGameState | null = null;

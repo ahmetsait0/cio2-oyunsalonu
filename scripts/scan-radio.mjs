@@ -206,6 +206,7 @@ function detectDurationSec(filePath, ext) {
 function formatTrackTitle(filename) {
   const base = path.basename(filename, path.extname(filename));
   const cleaned = base
+    .replace(/\s*\[[A-Za-z0-9_-]{11}\]\s*$/, '')
     .replace(/[_]+/g, ' ')
     .replace(/\s+-\s+/g, ' — ')
     .replace(/\s{2,}/g, ' ')

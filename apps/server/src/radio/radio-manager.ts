@@ -41,7 +41,10 @@ function isValidRadioTrack(raw: unknown): raw is RadioTrack {
  * `apps/web/public/audio/radio/tracks.json` dosyasını veya paylaşılan manifesti yükler.
  * Klasör boşsa veya dosya bulunamazsa yerleşik nostaljik fallback parçalarına döner.
  */
-export function loadRadioTrackCatalog(tracksJsonPath?: string): RadioTrack[] {
+export function loadRadioTrackCatalog(
+  tracksJsonPath?: string,
+  fallbackManifest: readonly RadioTrack[] = RADIO_TRACKS_MANIFEST
+): RadioTrack[] {
   const candidatePaths = tracksJsonPath
     ? [tracksJsonPath]
     : [
@@ -67,8 +70,8 @@ export function loadRadioTrackCatalog(tracksJsonPath?: string): RadioTrack[] {
     }
   }
 
-  if (RADIO_TRACKS_MANIFEST.length > 0) {
-    return RADIO_TRACKS_MANIFEST.map((t) => ({ ...t }));
+  if (fallbackManifest.length > 0) {
+    return fallbackManifest.map((t) => ({ ...t }));
   }
 
   return FALLBACK_RADIO_TRACKS.map((t) => ({ ...t }));

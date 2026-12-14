@@ -77,7 +77,7 @@ describe('Synchronized Kahvehane Radio (RadioManager & Socket.IO)', () => {
   });
 
   it('falls back safely to built-in nostalgia channels when catalog is empty or missing', () => {
-    const tracks = loadRadioTrackCatalog('C:/nonexistent/path/tracks.json');
+    const tracks = loadRadioTrackCatalog('C:/nonexistent/path/tracks.json', []);
     expect(tracks.length).toBe(FALLBACK_RADIO_TRACKS.length);
     expect(tracks.every((t) => t.isFallback && t.url === null && t.durationSec > 0)).toBe(true);
   });
