@@ -306,19 +306,85 @@ export function getWallClockTexture(): THREE.CanvasTexture {
   });
 }
 
-export type PaintingVariant = 'bosphorus' | 'tea_poster' | 'tram' | 'calligraphy';
+export type PaintingVariant =
+  | 'seyfo_dayi'
+  | 'landscape_wide'
+  | 'album_cover'
+  | 'duran_emmi'
+  | 'cj_gtasa'
+  | 'poster_tall'
+  | 'niko_bellic'
+  | 'price'
+  | 'portrait_1';
 
-const REAL_PAINTING_URLS: Record<PaintingVariant, string> = {
-  bosphorus: '/paintings/bosphorus.jpg',
-  tea_poster: '/paintings/tea_poster.jpg',
-  tram: '/paintings/tram.jpg',
-  calligraphy: '/paintings/cafe_nostalgia.jpg',
+export interface PaintingSpec {
+  readonly url: string;
+  readonly canvasWidth: number;
+  readonly canvasHeight: number;
+  readonly fallbackTitle: string;
+}
+
+export const PAINTING_CATALOG: Record<PaintingVariant, PaintingSpec> = {
+  seyfo_dayi: {
+    url: '/paintings/SeyfoDayi.webp',
+    canvasWidth: 0.62,
+    canvasHeight: 0.88,
+    fallbackTitle: 'Seyfo Dayı',
+  },
+  landscape_wide: {
+    url: '/paintings/images.jpg',
+    canvasWidth: 1.16,
+    canvasHeight: 0.65,
+    fallbackTitle: 'Kafe 101',
+  },
+  album_cover: {
+    url: '/paintings/ab67616d0000b273014ea43bcc700728d3b6e5a4.jpg',
+    canvasWidth: 0.78,
+    canvasHeight: 0.78,
+    fallbackTitle: 'Nostalji',
+  },
+  duran_emmi: {
+    url: '/paintings/DuranEmmi.webp',
+    canvasWidth: 0.78,
+    canvasHeight: 0.78,
+    fallbackTitle: 'Duran Emmi',
+  },
+  cj_gtasa: {
+    url: '/paintings/CJ-GTASA.webp',
+    canvasWidth: 0.78,
+    canvasHeight: 0.78,
+    fallbackTitle: 'CJ',
+  },
+  poster_tall: {
+    url: '/paintings/psbidQhIB9ooQfF6Ts7YXkbc935.webp',
+    canvasWidth: 0.6,
+    canvasHeight: 0.9,
+    fallbackTitle: 'Kafe Posteri',
+  },
+  niko_bellic: {
+    url: '/paintings/NikoBellic-GTAIV-Portrait.webp',
+    canvasWidth: 0.78,
+    canvasHeight: 0.78,
+    fallbackTitle: 'Niko Bellic',
+  },
+  price: {
+    url: '/paintings/Price_3.webp',
+    canvasWidth: 0.66,
+    canvasHeight: 0.84,
+    fallbackTitle: 'Price',
+  },
+  portrait_1: {
+    url: '/paintings/images%20(1).jpg',
+    canvasWidth: 0.64,
+    canvasHeight: 0.85,
+    fallbackTitle: 'Portre',
+  },
 };
 
 let sharedTextureLoader: THREE.TextureLoader | null = null;
 
 /**
- * Duvar tabloları için `public/paintings/*.jpg` altındaki gerçek yağlıboya tabloları yükler.
+ * Duvar tabloları için `public/paintings/` altındaki görselleri yükler.
  * Yüklenememe veya SSR durumunda prosedürel CanvasTexture yedeğine düşer.
  */
 export function getRealPaintingTexture(variant: PaintingVariant): THREE.Texture {
@@ -334,9 +400,9 @@ export function getRealPaintingTexture(variant: PaintingVariant): THREE.Texture 
     sharedTextureLoader = new THREE.TextureLoader();
   }
 
-  const url = REAL_PAINTING_URLS[variant] ?? REAL_PAINTING_URLS.bosphorus;
+  const spec = PAINTING_CATALOG[variant] ?? PAINTING_CATALOG.cj_gtasa;
   const tex = sharedTextureLoader.load(
-    url,
+    spec.url,
     (loaded) => {
       loaded.needsUpdate = true;
     },
@@ -352,148 +418,28 @@ export function getRealPaintingTexture(variant: PaintingVariant): THREE.Texture 
 }
 
 export function getPaintingTexture(variant: PaintingVariant): THREE.CanvasTexture {
+  const spec = PAINTING_CATALOG[variant] ?? PAINTING_CATALOG.cj_gtasa;
   return createCachedCanvasTexture(`painting_${variant}`, 512, 384, (ctx, w, h) => {
-    if (variant === 'bosphorus') {
-      const sky = ctx.createLinearGradient(0, 0, 0, h * 0.68);
-      sky.addColorStop(0, '#3a2449');
-      sky.addColorStop(0.55, '#b64b34');
-      sky.addColorStop(1, '#f3b256');
-      ctx.fillStyle = sky;
-      ctx.fillRect(0, 0, w, h * 0.68);
-
-      // Güneş
-      ctx.fillStyle = '#ffe59c';
-      ctx.beginPath();
-      ctx.arc(w * 0.68, h * 0.54, 42, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Deniz
-      const sea = ctx.createLinearGradient(0, h * 0.68, 0, h);
-      sea.addColorStop(0, '#31233f');
-      sea.addColorStop(1, '#181426');
-      ctx.fillStyle = sea;
-      ctx.fillRect(0, h * 0.68, w, h * 0.32);
-
-      // Su parıltıları
-      ctx.fillStyle = 'rgba(255, 200, 110, 0.45)';
-      for (let i = 0; i < 14; i += 1) {
-        ctx.fillRect(w * 0.56 + (i % 3) * 14, h * 0.71 + i * 7, 92 - i * 4, 3);
-      }
-
-      // İstanbul silüeti (Galata & kubbeler)
-      ctx.fillStyle = '#1b111d';
-      ctx.beginPath();
-      ctx.moveTo(0, h * 0.68);
-      ctx.lineTo(w * 0.14, h * 0.58);
-      ctx.arc(w * 0.26, h * 0.62, 42, Math.PI, 0);
-      ctx.lineTo(w * 0.42, h * 0.62);
-      ctx.lineTo(w * 0.5, h * 0.68);
-      ctx.lineTo(0, h * 0.68);
-      ctx.fill();
-
-      // Minareler & Galata Kulesi
-      ctx.fillRect(w * 0.15, h * 0.36, 7, h * 0.28);
-      ctx.fillRect(w * 0.38, h * 0.39, 7, h * 0.26);
-      ctx.fillRect(w * 0.78, h * 0.34, 34, h * 0.34);
-      ctx.beginPath();
-      ctx.moveTo(w * 0.77, h * 0.34);
-      ctx.lineTo(w * 0.78 + 17, h * 0.22);
-      ctx.lineTo(w * 0.78 + 38, h * 0.34);
-      ctx.fill();
-      return;
-    }
-
-    if (variant === 'tea_poster') {
-      ctx.fillStyle = '#efe0c1';
-      ctx.fillRect(0, 0, w, h);
-      ctx.strokeStyle = '#8b2e1b';
-      ctx.lineWidth = 10;
-      ctx.strokeRect(20, 20, w - 40, h - 40);
-
-      // İnce belli çay bardağı silüeti
-      ctx.fillStyle = '#9c2214';
-      ctx.beginPath();
-      ctx.moveTo(w * 0.42, h * 0.34);
-      ctx.quadraticCurveTo(w * 0.46, h * 0.54, w * 0.4, h * 0.74);
-      ctx.lineTo(w * 0.6, h * 0.74);
-      ctx.quadraticCurveTo(w * 0.54, h * 0.54, w * 0.58, h * 0.34);
-      ctx.closePath();
-      ctx.fill();
-
-      // Tabak
-      ctx.fillStyle = '#c83e2b';
-      ctx.beginPath();
-      ctx.ellipse(w * 0.5, h * 0.76, 72, 14, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Buhar çizgileri
-      ctx.strokeStyle = 'rgba(120, 72, 42, 0.55)';
-      ctx.lineWidth = 5;
-      for (const ox of [-20, 0, 20]) {
-        ctx.beginPath();
-        ctx.moveTo(w * 0.5 + ox, h * 0.29);
-        ctx.quadraticCurveTo(w * 0.5 + ox - 14, h * 0.22, w * 0.5 + ox + 6, h * 0.15);
-        ctx.stroke();
-      }
-
-      ctx.fillStyle = '#3c1e10';
-      ctx.textAlign = 'center';
-      ctx.font = 'bold 34px Georgia, serif';
-      ctx.fillText('TAZE DEMLİ ÇAY', w / 2, h * 0.89);
-      return;
-    }
-
-    if (variant === 'tram') {
-      const bg = ctx.createLinearGradient(0, 0, 0, h);
-      bg.addColorStop(0, '#d99b52');
-      bg.addColorStop(1, '#5d3420');
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, w, h);
-
-      // Cadde binaları
-      ctx.fillStyle = '#382017';
-      ctx.fillRect(0, 40, 120, h);
-      ctx.fillRect(w - 130, 25, 130, h);
-
-      // Nostaljik kırmızı tramvay
-      ctx.fillStyle = '#b42318';
-      ctx.fillRect(w * 0.31, h * 0.34, w * 0.38, h * 0.44);
-      ctx.fillStyle = '#f5dfb2';
-      ctx.fillRect(w * 0.34, h * 0.4, w * 0.32, h * 0.17);
-      ctx.fillStyle = '#24140d';
-      ctx.fillRect(w * 0.31, h * 0.78, w * 0.38, 16);
-
-      // Far ışığı
-      ctx.fillStyle = '#fff1b0';
-      ctx.beginPath();
-      ctx.arc(w * 0.5, h * 0.69, 14, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#f6e4c1';
-      ctx.textAlign = 'center';
-      ctx.font = 'italic 26px Georgia, serif';
-      ctx.fillText('İstiklal Caddesi · 1968', w / 2, h * 0.92);
-      return;
-    }
-
-    // calligraphy plaque
-    ctx.fillStyle = '#183c2c';
+    ctx.fillStyle = '#efe0c1';
     ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = '#d9ac52';
-    ctx.lineWidth = 8;
-    ctx.strokeRect(22, 22, w - 44, h - 44);
-    ctx.lineWidth = 2;
-    ctx.strokeRect(36, 36, w - 72, h - 72);
 
-    ctx.fillStyle = '#f2d38a';
+    ctx.strokeStyle = '#6f4219';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(20, 20, w - 40, h - 40);
+
+    ctx.strokeStyle = '#c49540';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(34, 34, w - 68, h - 68);
+
+    ctx.fillStyle = '#3c1e10';
     ctx.textAlign = 'center';
-    ctx.font = 'bold 42px Georgia, serif';
-    ctx.fillText('HOŞ GELDİNİZ', w / 2, h * 0.34);
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 40px Georgia, serif';
+    ctx.fillText(spec.fallbackTitle, w / 2, h * 0.46);
 
-    ctx.font = 'italic 26px Georgia, serif';
-    ctx.fillStyle = '#f7ebd1';
-    ctx.fillText('Gönül ne çay ister ne kahvehane,', w / 2, h * 0.55);
-    ctx.fillText('gönül sohbet ister çay bahane.', w / 2, h * 0.68);
+    ctx.fillStyle = '#73421c';
+    ctx.font = 'italic 22px Georgia, serif';
+    ctx.fillText('KAFE 101', w / 2, h * 0.62);
   });
 }
 

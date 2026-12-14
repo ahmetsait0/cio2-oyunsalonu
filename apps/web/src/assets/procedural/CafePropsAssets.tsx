@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef } from 'react';
+import { memo, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import type * as THREE from 'three';
 import { ENTRANCE_DOOR } from '@kafe101/shared';
@@ -12,6 +12,7 @@ import {
   getRealPaintingTexture,
   getTavlaTexture,
   getWallClockTexture,
+  PAINTING_CATALOG,
   type PaintingVariant,
 } from '../textures';
 import type { AssetRenderProps } from '../registry';
@@ -292,31 +293,36 @@ export function WallShelfProcedural({ variant }: AssetRenderProps) {
 
 /**
  * Dekoratif Çerçeveli Nostaljik Kahvehane Tablosu.
+ * Görselin kendi en-boy oranına göre çerçeve ve tuval ölçüsünü otomatik uyarlar.
  */
-export function PaintingFrameProcedural({ variant }: AssetRenderProps) {
-  const artKey = (variant as PaintingVariant | undefined) ?? 'bosphorus';
+export const PaintingFrameProcedural = memo(function PaintingFrameProcedural({
+  variant,
+}: AssetRenderProps) {
+  const artKey: PaintingVariant =
+    variant && variant in PAINTING_CATALOG ? (variant as PaintingVariant) : 'cj_gtasa';
+  const spec = PAINTING_CATALOG[artKey];
   const artTex = useMemo(() => getRealPaintingTexture(artKey), [artKey]);
 
   return (
     <group name={`painting_${artKey}`}>
       {/* Dış Ahşap Çerçeve */}
-      <mesh castShadow>
-        <boxGeometry args={[1.18, 0.88, 0.045]} />
+      <mesh>
+        <boxGeometry args={[spec.canvasWidth + 0.14, spec.canvasHeight + 0.14, 0.042]} />
         <meshStandardMaterial color="#3c2212" roughness={0.48} />
       </mesh>
       {/* Altın İç Paspartu */}
-      <mesh position={[0, 0, 0.018]}>
-        <boxGeometry args={[1.06, 0.76, 0.016]} />
+      <mesh position={[0, 0, 0.017]}>
+        <boxGeometry args={[spec.canvasWidth + 0.05, spec.canvasHeight + 0.05, 0.016]} />
         <meshStandardMaterial color="#c49540" roughness={0.35} metalness={0.72} />
       </mesh>
       {/* Tablo Tuvali */}
-      <mesh position={[0, 0, 0.028]}>
-        <planeGeometry args={[1.0, 0.7]} />
-        <meshStandardMaterial map={artTex} roughness={0.72} />
+      <mesh position={[0, 0, 0.027]}>
+        <planeGeometry args={[spec.canvasWidth, spec.canvasHeight]} />
+        <meshStandardMaterial map={artTex} roughness={0.68} />
       </mesh>
     </group>
   );
-}
+});
 
 /**
  * Tavandan Sarkan Retro Kahvehane Sarkıt Lambası (emaye başlık + sıcak Edison ampul).

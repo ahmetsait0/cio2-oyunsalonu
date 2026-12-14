@@ -368,39 +368,63 @@ const StaticCafeDecor = memo(function StaticCafeDecor() {
         rotation={[0, Math.PI / 2, 0]}
       />
 
-      {/* 6 Gerçek Yağlıboya Çerçeveli Tablo (4 Farklı Duvar Resmi) */}
+      {/* 9 Yeni Duvar Tablosu (Kuzey, Batı, Doğu ve Güney Duvarları) */}
+      {/* Kuzey Duvarı */}
       <ModelSlot
         assetId="prop.painting_frame"
-        variant="bosphorus"
-        position={[2.25, 2.28, -4.85]}
+        variant="seyfo_dayi"
+        position={[-3.42, 2.24, -4.85]}
       />
       <ModelSlot
         assetId="prop.painting_frame"
-        variant="calligraphy"
-        position={[-2.1, 2.66, -4.85]}
+        variant="landscape_wide"
+        position={[-1.95, 2.94, -4.85]}
       />
       <ModelSlot
         assetId="prop.painting_frame"
-        variant="tea_poster"
-        position={[-5.85, 2.35, -1.55]}
+        variant="album_cover"
+        position={[1.65, 2.26, -4.85]}
+      />
+
+      {/* Batı Duvarı */}
+      <ModelSlot
+        assetId="prop.painting_frame"
+        variant="duran_emmi"
+        position={[-5.85, 2.3, -3.35]}
         rotation={[0, Math.PI / 2, 0]}
       />
       <ModelSlot
         assetId="prop.painting_frame"
-        variant="tram"
-        position={[5.85, 2.28, 0]}
+        variant="cj_gtasa"
+        position={[-5.85, 2.48, -1.45]}
+        rotation={[0, Math.PI / 2, 0]}
+      />
+      <ModelSlot
+        assetId="prop.painting_frame"
+        variant="poster_tall"
+        position={[-5.85, 2.28, 3.35]}
+        rotation={[0, Math.PI / 2, 0]}
+      />
+
+      {/* Doğu Duvarı */}
+      <ModelSlot
+        assetId="prop.painting_frame"
+        variant="niko_bellic"
+        position={[5.85, 2.26, 0]}
         rotation={[0, -Math.PI / 2, 0]}
       />
       <ModelSlot
         assetId="prop.painting_frame"
-        variant="tea_poster"
-        position={[-4.95, 2.25, 4.85]}
-        rotation={[0, Math.PI, 0]}
+        variant="price"
+        position={[5.85, 2.22, 4.1]}
+        rotation={[0, -Math.PI / 2, 0]}
       />
+
+      {/* Güney Duvarı */}
       <ModelSlot
         assetId="prop.painting_frame"
-        variant="bosphorus"
-        position={[4.95, 2.25, 4.85]}
+        variant="portrait_1"
+        position={[1.82, 2.28, 4.85]}
         rotation={[0, Math.PI, 0]}
       />
 
