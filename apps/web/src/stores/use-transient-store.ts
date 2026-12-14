@@ -17,6 +17,7 @@ export interface TransientPlayerMotion {
   activeSipGlassId: string | null;
   seatedSipGlass: { beverage: BeverageType; fillLevel: number } | null;
   pourImpulse: number; // 0..1 (Çay doldururken çaydanlık eğme)
+  tespihClickImpulse: number; // 0..1 (Sol tık tespih çekme)
   seatedRecenterRequested: boolean;
   cameraYaw: number;
   cameraPitch: number;
@@ -36,6 +37,7 @@ export const transientMotion: TransientPlayerMotion = {
   activeSipGlassId: null,
   seatedSipGlass: null,
   pourImpulse: 0,
+  tespihClickImpulse: 0,
   seatedRecenterRequested: false,
   cameraYaw: 0,
   cameraPitch: 0,
@@ -71,6 +73,10 @@ export function triggerPourPulse(): void {
   transientMotion.pourImpulse = 1;
 }
 
+export function triggerTespihClickPulse(): void {
+  transientMotion.tespihClickImpulse = 1;
+}
+
 export function requestSeatedCameraRecenter(): void {
   transientMotion.seatedRecenterRequested = true;
 }
@@ -80,6 +86,7 @@ export interface RemoteAvatarAnimState {
   slapAttackUntilMs: number;
   slapHitUntilMs: number;
   sipUntilMs: number;
+  tespihUntilMs: number;
 }
 
 export const remoteAvatarAnims = new Map<string, RemoteAvatarAnimState>();
@@ -87,7 +94,7 @@ export const remoteAvatarAnims = new Map<string, RemoteAvatarAnimState>();
 function ensureRemoteAnim(playerId: string): RemoteAvatarAnimState {
   let entry = remoteAvatarAnims.get(playerId);
   if (!entry) {
-    entry = { waveUntilMs: 0, slapAttackUntilMs: 0, slapHitUntilMs: 0, sipUntilMs: 0 };
+    entry = { waveUntilMs: 0, slapAttackUntilMs: 0, slapHitUntilMs: 0, sipUntilMs: 0, tespihUntilMs: 0 };
     remoteAvatarAnims.set(playerId, entry);
   }
   return entry;
@@ -107,6 +114,10 @@ export function triggerRemoteSlapHitAnim(playerId: string, durationMs = 950): vo
 
 export function triggerRemoteSipAnim(playerId: string, durationMs = 750): void {
   ensureRemoteAnim(playerId).sipUntilMs = performance.now() + durationMs;
+}
+
+export function triggerRemoteTespihAnim(playerId: string, durationMs = 340): void {
+  ensureRemoteAnim(playerId).tespihUntilMs = performance.now() + durationMs;
 }
 
 // --- Uzak Oyuncu 20Hz Snapshot Ring Buffer & 100ms İnterpolasyon ---

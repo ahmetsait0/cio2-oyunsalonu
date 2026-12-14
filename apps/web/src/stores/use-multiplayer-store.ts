@@ -197,6 +197,9 @@ function attachSocketListeners(
       soundManager.play('door_creak', ENTRANCE_DOOR.hingePosition, 0.85);
     }
 
+    if (room.env) {
+      useSocialStore.getState().applyServerEnv(room.env, localPlayerId);
+    }
     if (room.props) {
       useSocialStore.getState().applyServerProps(room.props, localPlayerId);
     }
@@ -206,6 +209,12 @@ function attachSocketListeners(
 
       const me = room.players.find((p) => p.playerId === localPlayerId);
       if (me) {
+        const curHeld = useSocialStore.getState().localHeldItem;
+        if (curHeld?.kind !== me.heldItem?.kind && me.heldItem?.kind === 'firewood') {
+          useSocialStore.setState({ localHeldItem: me.heldItem });
+        } else if (curHeld?.kind === 'firewood' && me.heldItem === null) {
+          useSocialStore.setState({ localHeldItem: null });
+        }
         if (
           me.isPhysicallySeated &&
           me.seatIndex !== null &&
@@ -260,9 +269,17 @@ function attachSocketListeners(
     });
   });
 
-  // Faz 5: Çay & Sosyal Etkileşim Olayları
+  // Faz 5 & Kahvehane Çevre/Sosyal Etkileşim Olayları
   socket.on('props:state', (props) => {
     useSocialStore.getState().applyServerProps(props, get().localPlayerId);
+  });
+
+  socket.on('env:state', (env) => {
+    useSocialStore.getState().applyServerEnv(env, get().localPlayerId);
+  });
+
+  socket.on('env:effect', (payload) => {
+    useSocialStore.getState().handleServerEnvEffect(payload, get().localPlayerId);
   });
 
   socket.on('tea:poured', (payload) => {
@@ -339,6 +356,9 @@ function applyJoinAck(
   }
 
   useCafeStore.setState({ doorOpen: ack.room.doorOpen });
+  if (ack.room.env) {
+    useSocialStore.getState().applyServerEnv(ack.room.env, ack.playerId);
+  }
   if (ack.room.props) {
     useSocialStore.getState().applyServerProps(ack.room.props, ack.playerId);
   }

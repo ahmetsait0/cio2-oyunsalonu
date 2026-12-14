@@ -97,6 +97,10 @@ export function SpatialAudioUpdater() {
           ? 0.22
           : 0;
     soundManager.updateTeapotBoilSource(potPos, boilIntensity);
+    soundManager.updateFanHum(social.env.fanSpeed);
+    soundManager.setStoveFireBoost(
+      Boolean(social.env.stoveFireBoostUntilMs && Date.now() < social.env.stoveFireBoostUntilMs)
+    );
 
     // Solo modda sobada çay demlenme simülasyonunu ilerlet
     if (mp.playMode === 'solo') {
@@ -180,10 +184,13 @@ export function SpatialAudioUpdater() {
         return;
       }
 
-      // [R] (Ayaktayken): Radyo nişangâh altındaysa InteractableRaycaster kanal değiştirir; aksi halde şaplak at
+      // [R] (Ayaktayken): Radyo/TV nişangâh altındaysa InteractableRaycaster çalışır; aksi halde şaplak at
       if (e.code === 'KeyR' && cafe.posture === 'STANDING') {
         const hovered = cafe.hoveredPrompt;
-        if (hovered?.targetId === 'prop_vintage_radio') {
+        if (
+          hovered?.targetId === 'prop_vintage_radio' ||
+          hovered?.targetId === 'prop_crt_tv'
+        ) {
           return;
         }
         if (hovered && hovered.targetId.startsWith('player_avatar_')) {
@@ -253,6 +260,24 @@ export function SpatialAudioUpdater() {
       }
     };
 
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0 || isTypingInFormField(e.target)) return;
+      const cafe = useCafeStore.getState();
+      const social = useSocialStore.getState();
+      if (
+        !cafe.hasEnteredCafe ||
+        cafe.isPaused ||
+        cafe.scorepadOpen ||
+        cafe.chatInputFocused ||
+        social.beverageMenuOpen
+      ) {
+        return;
+      }
+      if (social.localHeldItem?.kind === 'tespih') {
+        social.clickTespih(useMultiplayerStore.getState().playMode);
+      }
+    };
+
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'KeyV') {
         void spatialVoiceManager.setPushToTalk(false);
@@ -264,10 +289,12 @@ export function SpatialAudioUpdater() {
     };
 
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('mousedown', onMouseDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };

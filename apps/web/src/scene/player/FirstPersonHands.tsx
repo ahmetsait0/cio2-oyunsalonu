@@ -4,6 +4,11 @@ import { useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import type * as THREE from 'three';
 import {
+  FirewoodLogProcedural,
+  NewspaperProcedural,
+  TespihProcedural,
+} from '@/assets/procedural/CafeLifeAssets';
+import {
   TeaGlassProcedural,
   TeapotProcedural,
   TeaTrayProcedural,
@@ -79,6 +84,12 @@ export function FirstPersonHands() {
     if (transientMotion.pourImpulse > 0.001) {
       transientMotion.pourImpulse = Math.max(0, transientMotion.pourImpulse - delta * 0.9);
     }
+    if (transientMotion.tespihClickImpulse > 0.001) {
+      transientMotion.tespihClickImpulse = Math.max(
+        0,
+        transientMotion.tespihClickImpulse - delta * 3.8
+      );
+    }
 
     const walkAmp = Math.min(speed / 4.2, 1.15);
     const swayX = Math.cos(walkClockRef.current * 0.5) * 0.016 * walkAmp;
@@ -116,8 +127,11 @@ export function FirstPersonHands() {
         ? Math.sin(((sipT - 0.25) / 0.53) * Math.PI)
         : 0;
 
-    // Çay dökme eğrisi
+    // Çay dökme eğrisi & tespih ritmik çekme hareketi
     const pourArc = Math.sin(transientMotion.pourImpulse * Math.PI);
+    const tespihArc = Math.sin(transientMotion.tespihClickImpulse * Math.PI);
+    const holdingTespih = useSocialStore.getState().localHeldItem?.kind === 'tespih';
+    const tespihIdleSway = holdingTespih ? Math.sin(t * 4.2) * 0.14 : 0;
 
     if (leftHandRef.current) {
       leftHandRef.current.position.set(
@@ -137,13 +151,13 @@ export function FirstPersonHands() {
 
       rightHandRef.current.position.set(
         baseX + swayX + slapSweepX - sipArc * 0.19 + waveEnv * 0.04,
-        baseY - swayY + idleBreath + reach * 0.3 + dropY + slapArc * 0.08 + sipArc * 0.2 + waveEnv * 0.16,
+        baseY - swayY + idleBreath + reach * 0.3 + dropY + slapArc * 0.08 + sipArc * 0.2 + waveEnv * 0.16 + tespihArc * 0.04,
         baseZ - reach - slapArc * 0.14 + sipArc * 0.16 - pourArc * 0.08
       );
       rightHandRef.current.rotation.set(
-        0.24 + reach * 1.8 + sipArc * 0.32 + sipTilt * 0.36 - waveEnv * 0.55 - pourArc * 0.35,
+        0.24 + reach * 1.8 + sipArc * 0.32 + sipTilt * 0.36 - waveEnv * 0.55 - pourArc * 0.35 + tespihArc * 0.38,
         -0.26 + slapArc * 1.15 - sipArc * 0.28,
-        0.16 - slapArc * 0.95 + sipTilt * 0.24 + waveOsc - pourArc * 0.48
+        0.16 - slapArc * 0.95 + sipTilt * 0.24 + waveOsc - pourArc * 0.48 + tespihIdleSway + tespihArc * 0.3
       );
     }
 
@@ -239,6 +253,41 @@ export function FirstPersonHands() {
             userData={{ ignoreRaycast: true }}
           >
             <TeaTrayProcedural />
+          </group>
+        )}
+
+        {/* Elde Taşınan 3D Meşe Odunu Kütüğü */}
+        {localHeldItem?.kind === 'firewood' && (
+          <group
+            position={[-0.02, 0.01, -0.12]}
+            rotation={[0.35, 0.55, 0.15]}
+            userData={{ ignoreRaycast: true }}
+          >
+            <FirewoodLogProcedural />
+          </group>
+        )}
+
+        {/* Elde Taşınan ve Sallanan 3D Kehribar Tespih */}
+        {localHeldItem?.kind === 'tespih' && (
+          <group
+            position={[-0.01, 0.005, -0.095]}
+            rotation={[0.15, 0.2, 0]}
+            scale={[1.15, 1.15, 1.15]}
+            userData={{ ignoreRaycast: true }}
+          >
+            <TespihProcedural variant="hand" />
+          </group>
+        )}
+
+        {/* Elde Taşınan 3D Katlı Kahvehane Gazetesi */}
+        {localHeldItem?.kind === 'newspaper' && (
+          <group
+            position={[-0.04, 0.02, -0.14]}
+            rotation={[0.52, -0.18, 0.12]}
+            scale={[1.05, 1.05, 1.05]}
+            userData={{ ignoreRaycast: true }}
+          >
+            <NewspaperProcedural />
           </group>
         )}
       </group>

@@ -4,8 +4,10 @@ import type { RadioSyncState } from './radio.js';
 import type { TavlaMove, TavlaPublicState } from './tavla.js';
 import type {
   BeverageType,
+  CafeEnvironmentState,
   ChatMessagePayload,
   EmoteEventPayload,
+  EnvEffectPayload,
   HeldItemKind,
   PlayerPosePacket,
   PourEventPayload,
@@ -88,7 +90,17 @@ export interface ClientToServerEvents {
   'social:wave': (ack?: (res: BasicAck) => void) => void;
   'social:emote': (payload: { emoteId: QuickEmoteId }, ack?: (res: BasicAck) => void) => void;
   'tea:order_beverage': (payload: { beverage: BeverageType }, ack: (res: BasicAck) => void) => void;
+  'beverage:prepare': (payload: { beverage: BeverageType }, ack: (res: BasicAck) => void) => void;
   'chat:send': (payload: { text: string }, ack?: (res: BasicAck) => void) => void;
+
+  // Kahvehane Çevre & Sosyal Objeler (Işık, Vantilatör, TV, Soba/Kestane, Tespih)
+  'env:toggle_lights': (ack?: (res: BasicAck) => void) => void;
+  'env:cycle_fan': (ack?: (res: BasicAck) => void) => void;
+  'env:tv_cycle': (ack?: (res: BasicAck) => void) => void;
+  'env:tv_slap': (ack?: (res: BasicAck) => void) => void;
+  'env:stove_add_wood': (ack?: (res: BasicAck) => void) => void;
+  'env:stove_chestnuts': (ack?: (res: BasicAck) => void) => void;
+  'social:tespih_click': (ack?: (res: BasicAck) => void) => void;
 
   // Senkronize Nostaljik Kahvehane Radyosu
   'radio:toggle': (ack?: (res: BasicAck) => void) => void;
@@ -121,8 +133,10 @@ export interface ServerToClientEvents {
   'room:state': (payload: RoomPublicState) => void;
   'world:poses_snapshot': (payload: { serverTimeMs: number; poses: RemotePoseEntry[] }) => void;
 
-  // Faz 5: Çay & Sosyal Olay Yayınları
+  // Faz 5 & Yeni Sosyal/Çevre Olay Yayınları
   'props:state': (payload: WorldPropsState) => void;
+  'env:state': (payload: CafeEnvironmentState) => void;
+  'env:effect': (payload: EnvEffectPayload) => void;
   'tea:poured': (payload: PourEventPayload) => void;
   'tea:sipped': (payload: SipEventPayload) => void;
   'tea:offered': (payload: TeaOfferEventPayload) => void;

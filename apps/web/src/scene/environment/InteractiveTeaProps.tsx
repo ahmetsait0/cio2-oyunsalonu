@@ -5,6 +5,7 @@ import { useFrame } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import * as THREE from 'three';
 import {
+  BEVERAGE_CATALOG,
   SURFACE_SLOTS,
   TEA_STATIONS,
   type SurfaceSlotSpec,
@@ -72,6 +73,15 @@ function InteractiveStoveBurner() {
         if (ctx.posture !== 'STANDING') return null;
         const pot = useSocialStore.getState().props.teapot;
         const statusLabel = getBrewStatusLabel(pot.brewStatus, pot.brewProgress);
+
+        if (ctx.heldItem?.kind === 'firewood') {
+          return {
+            targetId: 'prop_stove_main',
+            primaryKey: 'E',
+            primaryLabel: 'Sobaya Odun At',
+            subtitle: 'Kapağı açar · Korları 60 sn harlar',
+          };
+        }
 
         if (ctx.heldItem?.kind === 'teapot') {
           return {
@@ -141,6 +151,7 @@ function InteractiveStoveBurner() {
       canInteract(ctx) {
         if (ctx.posture !== 'STANDING') return false;
         const pot = useSocialStore.getState().props.teapot;
+        if (ctx.heldItem?.kind === 'firewood') return true;
         if (ctx.heldItem?.kind === 'teapot') return true;
         if (pot.location === 'stove' && ctx.heldItem === null) return true;
         if (pot.location === 'stove' && ctx.heldItem?.kind === 'tea_glass' && pot.isBrewed) {
@@ -156,6 +167,10 @@ function InteractiveStoveBurner() {
         const social = useSocialStore.getState();
         const pot = social.props.teapot;
 
+        if (ctx.heldItem?.kind === 'firewood') {
+          social.addFirewoodToStove(playMode);
+          return;
+        }
         if (ctx.heldItem?.kind === 'teapot') {
           social.placeHeldProp('stove', playMode);
           return;
@@ -496,12 +511,16 @@ function InteractiveTeaGlass({ glass }: { glass: TeaCupState }) {
         if (!cur || cur.location === 'held') return null;
 
         const fillPct = Math.round(cur.fillLevel * 100);
+        const bevMeta = BEVERAGE_CATALOG[cur.beverage] ?? BEVERAGE_CATALOG.tea;
         if (ctx.heldItem === null) {
           return {
             targetId: interactId,
             primaryKey: 'E',
-            primaryLabel: fillPct > 0 ? 'Çay Bardağını Al' : 'Boş Bardağı Al',
-            subtitle: fillPct > 0 ? `Dolu %${fillPct} · [F] Yudumla` : 'İnce Belli Bardak & Tabak',
+            primaryLabel: fillPct > 0 ? `${bevMeta.label} Al` : 'Boş Bardağı Al',
+            subtitle:
+              fillPct > 0
+                ? `${bevMeta.emoji} ${bevMeta.label} %${fillPct} · [F] Yudumla`
+                : 'İnce Belli Bardak & Tabak',
           };
         }
 

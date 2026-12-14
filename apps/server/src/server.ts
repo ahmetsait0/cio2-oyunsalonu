@@ -4,6 +4,7 @@ import express from 'express';
 import { Server } from 'socket.io';
 import type { GameAction } from '@kafe101/okey-engine';
 import {
+  beveragePrepareSchema,
   chatSendSchema,
   okeyActionSchema,
   posePacketSchema,
@@ -144,6 +145,7 @@ export function createKafeServer(options?: KafeServerOptions): KafeServerInstanc
           room: created.room.getPublicState(),
           gameState: created.room.getSanitizedGameStateFor(created.playerId),
         });
+        socket.emit('env:state', created.room.getEnvState());
         socket.emit('radio:sync', created.room.getRadioState());
       } catch (err) {
         safeAck(ack, {
@@ -202,6 +204,7 @@ export function createKafeServer(options?: KafeServerOptions): KafeServerInstanc
       if (tavlaState) {
         socket.emit('tavla:state', tavlaState);
       }
+      socket.emit('env:state', joined.room.getEnvState());
       socket.emit('radio:sync', joined.room.getRadioState());
     });
 
@@ -390,6 +393,86 @@ export function createKafeServer(options?: KafeServerOptions): KafeServerInstanc
         return;
       }
       safeAck(ack, membership.room.orderBeverage(membership.playerId, parsed.data.beverage));
+    });
+
+    socket.on('beverage:prepare', (payload, ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      const parsed = beveragePrepareSchema.safeParse(payload);
+      if (!parsed.success) {
+        safeAck(ack, { ok: false, error: 'Geçersiz içecek seçimi.' });
+        return;
+      }
+      safeAck(
+        ack,
+        membership.room.prepareBeverageAtCounter(membership.playerId, parsed.data.beverage)
+      );
+    });
+
+    socket.on('env:toggle_lights', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      safeAck(ack, membership.room.toggleLights(membership.playerId));
+    });
+
+    socket.on('env:cycle_fan', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      safeAck(ack, membership.room.cycleFan(membership.playerId));
+    });
+
+    socket.on('env:tv_cycle', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      safeAck(ack, membership.room.cycleTvChannel(membership.playerId));
+    });
+
+    socket.on('env:tv_slap', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      safeAck(ack, membership.room.slapTv(membership.playerId));
+    });
+
+    socket.on('env:stove_add_wood', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      safeAck(ack, membership.room.addFirewoodToStove(membership.playerId));
+    });
+
+    socket.on('env:stove_chestnuts', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      safeAck(ack, membership.room.interactChestnuts(membership.playerId));
+    });
+
+    socket.on('social:tespih_click', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      safeAck(ack, membership.room.clickTespih(membership.playerId));
     });
 
     socket.on('chat:send', (payload, ack) => {

@@ -24,6 +24,7 @@ import { useRadioStore } from '@/stores/use-radio-store';
 import { useTavlaStore } from '@/stores/use-tavla-store';
 import { AmbientNpcTable } from './AmbientNpcTable';
 import { CafeWaiterNpc } from './CafeWaiterNpc';
+import { InteractiveCafeLife } from './InteractiveCafeLife';
 import { InteractiveTeaProps } from './InteractiveTeaProps';
 
 /**
@@ -482,6 +483,9 @@ export const CafeFurnishings = memo(function CafeFurnishings() {
 
       {/* === 4B. FAZ 5 ETKİLEŞİMLİ ÇAYDANLIK, BARDAKLAR & TEPSİ === */}
       <InteractiveTeaProps />
+
+      {/* === 4B-2. YENİ KAHVEHANE VARLIKLARI & ETKİLEŞİMLER === */}
+      <InteractiveCafeLife />
 
       {/* === 4C. GÖSTERMELİK OYUN OYNAYAN 2. NPC MASASI & GEZEN ÇAYCI NPC === */}
       <AmbientNpcTable />

@@ -118,7 +118,7 @@ export const rtcVoiceStateSchema = z.object({
 });
 
 export const propPickupSchema = z.object({
-  kind: z.enum(['teapot', 'tea_glass', 'tea_tray']),
+  kind: z.enum(['teapot', 'tea_glass', 'tea_tray', 'firewood', 'tespih', 'newspaper']),
   id: z.string().min(1).max(32),
 });
 
@@ -154,7 +154,12 @@ export const beverageTypeSchema = z.enum([
   'oralet_banana',
   'kusburnu',
   'ihlamur',
+  'turkish_coffee',
 ]);
+
+export const beveragePrepareSchema = z.object({
+  beverage: beverageTypeSchema,
+});
 
 export const teaOrderSchema = z.object({
   beverage: beverageTypeSchema,

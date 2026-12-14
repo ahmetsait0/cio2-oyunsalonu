@@ -20,7 +20,51 @@ export type PlayerActionState =
 
 export type BeverageType = BeverageKey;
 
-export type HeldItemKind = 'teapot' | 'tea_glass' | 'tea_tray';
+export type HeldItemKind =
+  | 'teapot'
+  | 'tea_glass'
+  | 'tea_tray'
+  | 'firewood'
+  | 'tespih'
+  | 'newspaper';
+
+export type TvChannel = 'off' | 'match' | 'static' | 'weather';
+
+export type FanSpeed = 0 | 1 | 2;
+
+export interface StoveChestnutsState {
+  count: number;
+  cookProgress: number; // 0..100
+  isCooked: boolean;
+}
+
+export interface CafeEnvironmentState {
+  lightsOn: boolean;
+  fanSpeed: FanSpeed;
+  tvChannel: TvChannel;
+  tvHitNonce: number;
+  stoveFireBoostUntilMs: number | null;
+  stoveDoorOpenUntilMs: number | null;
+  chestnuts: StoveChestnutsState;
+  tespihHolderId: string | null;
+  newspaperHolderId: string | null;
+}
+
+export interface EnvEffectPayload {
+  kind:
+    | 'lights_toggled'
+    | 'fan_changed'
+    | 'tv_changed'
+    | 'tv_slapped'
+    | 'firewood_added'
+    | 'chestnuts_placed'
+    | 'chestnut_eaten'
+    | 'tespih_clicked';
+  actorId: string;
+  actorName: string;
+  position: [number, number, number];
+  detail?: string;
+}
 
 export interface HeldItemRef {
   readonly kind: HeldItemKind;
@@ -109,6 +153,7 @@ export interface RoomPublicState {
   readonly matchActive: boolean;
   readonly turnDeadlineMs: number | null;
   readonly props: WorldPropsState;
+  readonly env: CafeEnvironmentState;
   readonly radio: RadioSyncState;
 }
 

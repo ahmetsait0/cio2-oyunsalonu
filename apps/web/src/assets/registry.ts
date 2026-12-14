@@ -16,6 +16,19 @@ import {
   WallShelfProcedural,
 } from './procedural/CafePropsAssets';
 import { VintageRadioProcedural } from './procedural/VintageRadioAsset';
+import {
+  CafeSignProcedural,
+  CeilingFanProcedural,
+  CoatRackProcedural,
+  CrtTvProcedural,
+  DoorBellProcedural,
+  LiveYazbozProcedural,
+  MaarifCalendarProcedural,
+  NewspaperProcedural,
+  TespihProcedural,
+  WallSwitchProcedural,
+  ZigonSehpaProcedural,
+} from './procedural/CafeLifeAssets';
 
 export type AssetId =
   | 'furniture.okey_table'
@@ -31,7 +44,18 @@ export type AssetId =
   | 'prop.wall_shelf'
   | 'prop.painting_frame'
   | 'prop.ceiling_lamp'
-  | 'prop.vintage_radio';
+  | 'prop.vintage_radio'
+  | 'prop.crt_tv'
+  | 'prop.ceiling_fan'
+  | 'prop.wall_switch'
+  | 'prop.cafe_sign'
+  | 'prop.maarif_calendar'
+  | 'prop.coat_rack'
+  | 'prop.door_bell'
+  | 'prop.zigon_sehpa'
+  | 'prop.tespih'
+  | 'prop.newspaper'
+  | 'prop.live_yazboz';
 
 export interface AssetRenderProps {
   variant?: string;
@@ -199,6 +223,94 @@ export const ASSET_REGISTRY: Record<AssetId, AssetDefinition> = {
     mode: 'procedural',
     gltfUrl: '/assets/models/vintage_radio.glb',
     ProceduralComponent: VintageRadioProcedural,
+    transformOffset: IDENTITY_OFFSET,
+    collider: { shape: 'none', args: [] },
+  },
+  'prop.crt_tv': {
+    id: 'prop.crt_tv',
+    mode: 'procedural',
+    gltfUrl: '/assets/models/crt_tv.glb',
+    ProceduralComponent: CrtTvProcedural,
+    transformOffset: IDENTITY_OFFSET,
+    collider: { shape: 'none', args: [] },
+  },
+  'prop.ceiling_fan': {
+    id: 'prop.ceiling_fan',
+    mode: 'procedural',
+    gltfUrl: '/assets/models/ceiling_fan.glb',
+    ProceduralComponent: CeilingFanProcedural,
+    transformOffset: IDENTITY_OFFSET,
+    collider: { shape: 'none', args: [] },
+  },
+  'prop.wall_switch': {
+    id: 'prop.wall_switch',
+    mode: 'procedural',
+    gltfUrl: '/assets/models/wall_switch.glb',
+    ProceduralComponent: WallSwitchProcedural,
+    transformOffset: IDENTITY_OFFSET,
+    collider: { shape: 'none', args: [] },
+  },
+  'prop.cafe_sign': {
+    id: 'prop.cafe_sign',
+    mode: 'procedural',
+    gltfUrl: '/assets/models/cafe_sign.glb',
+    ProceduralComponent: CafeSignProcedural,
+    transformOffset: IDENTITY_OFFSET,
+    collider: { shape: 'none', args: [] },
+  },
+  'prop.maarif_calendar': {
+    id: 'prop.maarif_calendar',
+    mode: 'procedural',
+    gltfUrl: '/assets/models/maarif_calendar.glb',
+    ProceduralComponent: MaarifCalendarProcedural,
+    transformOffset: IDENTITY_OFFSET,
+    collider: { shape: 'none', args: [] },
+  },
+  'prop.coat_rack': {
+    id: 'prop.coat_rack',
+    mode: 'procedural',
+    gltfUrl: '/assets/models/coat_rack.glb',
+    ProceduralComponent: CoatRackProcedural,
+    transformOffset: IDENTITY_OFFSET,
+    collider: { shape: 'cylinder', args: [0.9, 0.24], offset: [0, 0.9, 0] },
+  },
+  'prop.door_bell': {
+    id: 'prop.door_bell',
+    mode: 'procedural',
+    gltfUrl: '/assets/models/door_bell.glb',
+    ProceduralComponent: DoorBellProcedural,
+    transformOffset: IDENTITY_OFFSET,
+    collider: { shape: 'none', args: [] },
+  },
+  'prop.zigon_sehpa': {
+    id: 'prop.zigon_sehpa',
+    mode: 'procedural',
+    gltfUrl: '/assets/models/zigon_sehpa.glb',
+    ProceduralComponent: ZigonSehpaProcedural,
+    transformOffset: IDENTITY_OFFSET,
+    collider: { shape: 'cuboid', args: [0.27, 0.27, 0.21], offset: [0, 0.27, 0] },
+  },
+  'prop.tespih': {
+    id: 'prop.tespih',
+    mode: 'procedural',
+    gltfUrl: '/assets/models/tespih.glb',
+    ProceduralComponent: TespihProcedural,
+    transformOffset: IDENTITY_OFFSET,
+    collider: { shape: 'none', args: [] },
+  },
+  'prop.newspaper': {
+    id: 'prop.newspaper',
+    mode: 'procedural',
+    gltfUrl: '/assets/models/newspaper.glb',
+    ProceduralComponent: NewspaperProcedural,
+    transformOffset: IDENTITY_OFFSET,
+    collider: { shape: 'none', args: [] },
+  },
+  'prop.live_yazboz': {
+    id: 'prop.live_yazboz',
+    mode: 'procedural',
+    gltfUrl: '/assets/models/live_yazboz.glb',
+    ProceduralComponent: LiveYazbozProcedural,
     transformOffset: IDENTITY_OFFSET,
     collider: { shape: 'none', args: [] },
   },

@@ -4,6 +4,7 @@ import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import type * as THREE from 'three';
 import { ENTRANCE_DOOR } from '@kafe101/shared';
+import { useSocialStore } from '@/stores/use-social-store';
 import {
   getDoorGlassTexture,
   getMarbleTexture,
@@ -319,8 +320,11 @@ export function PaintingFrameProcedural({ variant }: AssetRenderProps) {
 
 /**
  * Tavandan Sarkan Retro Kahvehane Sarkıt Lambası (emaye başlık + sıcak Edison ampul).
+ * Duvardaki elektrik anahtarı kapalıyken ampul söner.
  */
 export function CeilingLampProcedural(_props: AssetRenderProps) {
+  const lightsOn = useSocialStore((s) => s.env.lightsOn);
+
   return (
     <group name="ceiling_lamp_procedural">
       {/* Tavan Rozeti */}
@@ -352,9 +356,9 @@ export function CeilingLampProcedural(_props: AssetRenderProps) {
       <mesh position={[0, -1.04, 0]}>
         <sphereGeometry args={[0.055, 14, 12]} />
         <meshStandardMaterial
-          color="#fff0c9"
+          color={lightsOn ? '#fff0c9' : '#635c54'}
           emissive="#ffbd59"
-          emissiveIntensity={3.2}
+          emissiveIntensity={lightsOn ? 3.2 : 0}
           roughness={0.2}
         />
       </mesh>

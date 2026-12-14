@@ -13,6 +13,13 @@ export type InteractableKind =
   | 'okey_table'
   | 'waiter_npc'
   | 'vintage_radio'
+  | 'crt_tv'
+  | 'wall_switch'
+  | 'firewood_bucket'
+  | 'stove_chestnuts'
+  | 'beverage_station'
+  | 'tespih'
+  | 'newspaper'
   | 'prop_inspect';
 
 export interface InteractionContext {

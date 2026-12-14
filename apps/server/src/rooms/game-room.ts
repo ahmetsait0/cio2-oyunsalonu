@@ -27,7 +27,9 @@ import {
   TEA_STATIONS,
   type BasicAck,
   type BeverageType,
+  type CafeEnvironmentState,
   type ClientToServerEvents,
+  type EnvEffectPayload,
   type HeldItemKind,
   type HeldItemRef,
   type PlayerActionState,
@@ -62,11 +64,17 @@ export interface GameRoomTimingOptions {
   poseBroadcastMs?: number;
   brewDurationMs?: number;
   brewTickMs?: number;
+  chestnutCookDurationMs?: number;
+  stoveFireBoostMs?: number;
   slapCooldownMs?: number;
   emptyRoomTtlMs?: number;
   radioTracks?: readonly RadioTrack[];
   radioInitialPlaying?: boolean;
 }
+
+export type ResolvedGameRoomTiming = Required<
+  Omit<GameRoomTimingOptions, 'radioTracks' | 'radioInitialPlaying'>
+>;
 
 interface RoomPlayerRecord {
   readonly playerId: string;
@@ -93,6 +101,7 @@ interface RoomPlayerRecord {
   lastDoorAtMs: number;
   lastChatAtMs: number;
   lastRadioActionAtMs: number;
+  lastTespihAtMs: number;
   poseDirty: boolean;
 }
 
@@ -179,6 +188,24 @@ function computeBrewStatus(
   return 'cold';
 }
 
+function createInitialEnvState(): CafeEnvironmentState {
+  return {
+    lightsOn: true,
+    fanSpeed: 1,
+    tvChannel: 'match',
+    tvHitNonce: 0,
+    stoveFireBoostUntilMs: null,
+    stoveDoorOpenUntilMs: null,
+    chestnuts: {
+      count: 0,
+      cookProgress: 0,
+      isCooked: false,
+    },
+    tespihHolderId: null,
+    newspaperHolderId: null,
+  };
+}
+
 function makeSeededRandom(): number {
   return crypto.randomInt(1, 0x7fffffff);
 }
@@ -223,7 +250,7 @@ function formatEventLog(events: readonly DomainEvent[], state: GameState): strin
 export class GameRoom {
   public readonly roomCode: string;
   private readonly io: Server<ClientToServerEvents, ServerToClientEvents>;
-  private readonly timing: Required<Omit<GameRoomTimingOptions, 'radioTracks' | 'radioInitialPlaying'>>;
+  private readonly timing: ResolvedGameRoomTiming;
 
   private hostPlayerId: string;
   private readonly players = new Map<string, RoomPlayerRecord>();
@@ -235,6 +262,7 @@ export class GameRoom {
   };
   private doorOpen = false;
   private props: WorldPropsState = createInitialWorldProps();
+  private env: CafeEnvironmentState = createInitialEnvState();
   private gameState: GameState | null = null;
   private diceRolling = false;
   private diceNonce = 0;
@@ -278,6 +306,8 @@ export class GameRoom {
       poseBroadcastMs: timing?.poseBroadcastMs ?? 50,
       brewDurationMs: timing?.brewDurationMs ?? SOCIAL_CONSTANTS.brewDurationMs,
       brewTickMs: timing?.brewTickMs ?? 1000,
+      chestnutCookDurationMs: timing?.chestnutCookDurationMs ?? SOCIAL_CONSTANTS.chestnutCookDurationMs,
+      stoveFireBoostMs: timing?.stoveFireBoostMs ?? SOCIAL_CONSTANTS.stoveFireBoostMs,
       slapCooldownMs: timing?.slapCooldownMs ?? SOCIAL_CONSTANTS.slapCooldownMs,
       emptyRoomTtlMs: timing?.emptyRoomTtlMs ?? 90_000,
     };
@@ -332,6 +362,7 @@ export class GameRoom {
       lastDoorAtMs: 0,
       lastChatAtMs: 0,
       lastRadioActionAtMs: 0,
+      lastTespihAtMs: 0,
       poseDirty: true,
     };
   }
@@ -380,8 +411,20 @@ export class GameRoom {
       matchActive: this.gameState !== null && this.gameState.phase !== 'LOBBY',
       turnDeadlineMs: this.turnDeadlineMs,
       props: this.clonePropsState(),
+      env: this.cloneEnvState(),
       radio: this.radioManager.getState(),
     };
+  }
+
+  private cloneEnvState(): CafeEnvironmentState {
+    return {
+      ...this.env,
+      chestnuts: { ...this.env.chestnuts },
+    };
+  }
+
+  public getEnvState(): CafeEnvironmentState {
+    return this.cloneEnvState();
   }
 
   private clonePropsState(): WorldPropsState {
@@ -799,6 +842,12 @@ export class GameRoom {
         glass.surfaceSlotId = freeSlot?.id ?? 'counter_glass_0';
         glass.location = freeSlot?.surface === 'counter' ? 'counter' : 'surface';
       }
+    } else if (held.kind === 'tespih' && this.env.tespihHolderId === player.playerId) {
+      this.env.tespihHolderId = null;
+      this.broadcastEnvState();
+    } else if (held.kind === 'newspaper' && this.env.newspaperHolderId === player.playerId) {
+      this.env.newspaperHolderId = null;
+      this.broadcastEnvState();
     }
 
     player.heldItem = null;
@@ -837,6 +886,31 @@ export class GameRoom {
       this.props.tray.holderId = playerId;
       this.props.tray.surfaceSlotId = null;
       player.heldItem = { kind: 'tea_tray', id: this.props.tray.id };
+    } else if (kind === 'firewood') {
+      if (distXZ(player.position, CAFE_PROPS.firewoodBucket) > 3.6) {
+        return { ok: false, error: 'Odun kovasına biraz daha yaklaşın.' };
+      }
+      player.heldItem = { kind: 'firewood', id: 'firewood_log' };
+    } else if (kind === 'tespih') {
+      if (this.env.tespihHolderId !== null && this.env.tespihHolderId !== playerId) {
+        return { ok: false, error: 'Tespih şu an başka bir oyuncunun elinde.' };
+      }
+      if (distXZ(player.position, CAFE_PROPS.zigonSehpa) > 3.6) {
+        return { ok: false, error: 'Tespihe biraz daha yaklaşın.' };
+      }
+      this.env.tespihHolderId = playerId;
+      player.heldItem = { kind: 'tespih', id: 'main_tespih' };
+      this.broadcastEnvState();
+    } else if (kind === 'newspaper') {
+      if (this.env.newspaperHolderId !== null && this.env.newspaperHolderId !== playerId) {
+        return { ok: false, error: 'Gazete şu an başka bir oyuncunun elinde.' };
+      }
+      if (distXZ(player.position, CAFE_PROPS.zigonSehpa) > 3.6) {
+        return { ok: false, error: 'Gazeteye biraz daha yaklaşın.' };
+      }
+      this.env.newspaperHolderId = playerId;
+      player.heldItem = { kind: 'newspaper', id: 'main_newspaper' };
+      this.broadcastEnvState();
     } else {
       const glass = this.props.glasses.find((g) => g.id === id);
       if (!glass) return { ok: false, error: 'Bardak bulunamadı.' };
@@ -874,6 +948,43 @@ export class GameRoom {
 
     const held = player.heldItem;
     const maxDrop = SOCIAL_CONSTANTS.dropMaxDistance + 0.8;
+
+    if (held.kind === 'firewood') {
+      if (targetSurface === 'stove' || distXZ(player.position, CAFE_PROPS.woodStove) <= maxDrop) {
+        return this.addFirewoodToStove(playerId);
+      }
+      player.heldItem = null;
+      if (!player.isPhysicallySeated && player.actionState === 'holding_item') {
+        player.actionState = 'idle';
+        player.poseDirty = true;
+      }
+      this.broadcastRoomState();
+      return { ok: true };
+    }
+
+    if (held.kind === 'tespih') {
+      this.env.tespihHolderId = null;
+      player.heldItem = null;
+      if (!player.isPhysicallySeated && player.actionState === 'holding_item') {
+        player.actionState = 'idle';
+        player.poseDirty = true;
+      }
+      this.broadcastEnvState();
+      this.broadcastRoomState();
+      return { ok: true };
+    }
+
+    if (held.kind === 'newspaper') {
+      this.env.newspaperHolderId = null;
+      player.heldItem = null;
+      if (!player.isPhysicallySeated && player.actionState === 'holding_item') {
+        player.actionState = 'idle';
+        player.poseDirty = true;
+      }
+      this.broadcastEnvState();
+      this.broadcastRoomState();
+      return { ok: true };
+    }
 
     if (held.kind === 'teapot') {
       if (targetSurface === 'stove') {
@@ -1399,6 +1510,231 @@ export class GameRoom {
     return { ok: true };
   }
 
+  // === BÖLÜM B: ÇAY OCAĞI ORALET/KAHVE, IŞIK/VANTİLATÖR, TV, SOBA/KESTANE & TESPİH ===
+
+  public prepareBeverageAtCounter(playerId: string, beverage: BeverageType): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, error: 'Oyuncu odada değil.' };
+    if (!BEVERAGE_CATALOG[beverage]) return { ok: false, error: 'Geçersiz içecek.' };
+
+    if (distXZ(player.position, CAFE_PROPS.teaCounter) > 3.8) {
+      return { ok: false, error: 'Hazırlamak için çay ocağı tezgâhına yaklaşın.' };
+    }
+
+    let targetGlass: TeaCupState | undefined;
+    if (player.heldItem?.kind === 'tea_glass') {
+      targetGlass = this.props.glasses.find((g) => g.id === player.heldItem?.id);
+    } else if (player.heldItem === null) {
+      targetGlass =
+        this.props.glasses.find((g) => g.location === 'counter' && g.fillLevel <= 0.05) ??
+        this.props.glasses.find((g) => g.location === 'counter') ??
+        this.props.glasses.find((g) => g.location !== 'held');
+      if (targetGlass) {
+        targetGlass.location = 'held';
+        targetGlass.holderId = playerId;
+        targetGlass.surfaceSlotId = null;
+        player.heldItem = { kind: 'tea_glass', id: targetGlass.id };
+        if (!player.isPhysicallySeated) {
+          player.actionState = 'holding_item';
+          player.poseDirty = true;
+        }
+      }
+    } else {
+      return {
+        ok: false,
+        error: 'Elinizde başka bir nesne varken yeni içecek alamazsınız.',
+      };
+    }
+
+    if (!targetGlass) {
+      return { ok: false, error: 'Tezgâhta boş bardak/fincan kalmadı.' };
+    }
+
+    targetGlass.beverage = beverage;
+    targetGlass.fillLevel = 1;
+    targetGlass.temperature = 88;
+
+    this.io.to(this.roomCode).emit('tea:poured', {
+      actorId: player.playerId,
+      glassId: targetGlass.id,
+      position: this.getGlassWorldPosition(targetGlass),
+      durationMs: SOCIAL_CONSTANTS.pourDurationMs,
+    });
+    this.broadcastPropsState();
+    this.broadcastRoomState();
+    return { ok: true };
+  }
+
+  public toggleLights(playerId: string): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, error: 'Oyuncu odada değil.' };
+
+    this.env.lightsOn = !this.env.lightsOn;
+    this.broadcastEnvState();
+    this.emitEnvEffect({
+      kind: 'lights_toggled',
+      actorId: player.playerId,
+      actorName: player.displayName,
+      position: [...CAFE_PROPS.lightSwitch],
+      detail: this.env.lightsOn ? 'on' : 'off',
+    });
+    this.broadcastRoomState();
+    return { ok: true };
+  }
+
+  public cycleFan(playerId: string): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, error: 'Oyuncu odada değil.' };
+
+    this.env.fanSpeed = this.env.fanSpeed === 0 ? 1 : this.env.fanSpeed === 1 ? 2 : 0;
+    this.broadcastEnvState();
+    this.emitEnvEffect({
+      kind: 'fan_changed',
+      actorId: player.playerId,
+      actorName: player.displayName,
+      position: [...CAFE_PROPS.fanSwitch],
+      detail: String(this.env.fanSpeed),
+    });
+    this.broadcastRoomState();
+    return { ok: true };
+  }
+
+  public cycleTvChannel(playerId: string): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, error: 'Oyuncu odada değil.' };
+
+    const order: Array<CafeEnvironmentState['tvChannel']> = ['off', 'match', 'static', 'weather'];
+    const idx = order.indexOf(this.env.tvChannel);
+    this.env.tvChannel = order[(idx + 1) % order.length]!;
+    this.broadcastEnvState();
+    this.emitEnvEffect({
+      kind: 'tv_changed',
+      actorId: player.playerId,
+      actorName: player.displayName,
+      position: [...CAFE_PROPS.crtTv],
+      detail: this.env.tvChannel,
+    });
+    this.broadcastRoomState();
+    return { ok: true };
+  }
+
+  public slapTv(playerId: string): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, error: 'Oyuncu odada değil.' };
+    if (this.env.tvChannel === 'off') {
+      return { ok: false, error: 'Televizyon kapalı — önce [E] ile aç.' };
+    }
+
+    this.env.tvHitNonce += 1;
+    const fixedStatic = this.env.tvChannel === 'static';
+    if (fixedStatic) {
+      this.env.tvChannel = 'match';
+    }
+    this.broadcastEnvState();
+    this.emitEnvEffect({
+      kind: 'tv_slapped',
+      actorId: player.playerId,
+      actorName: player.displayName,
+      position: [...CAFE_PROPS.crtTv],
+      detail: fixedStatic ? 'fixed' : 'hit',
+    });
+    this.broadcastRoomState();
+    return { ok: true };
+  }
+
+  public addFirewoodToStove(playerId: string): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, error: 'Oyuncu odada değil.' };
+    if (player.heldItem?.kind !== 'firewood') {
+      return { ok: false, error: 'Önce sobanın yanındaki kovadan odun al.' };
+    }
+    if (distXZ(player.position, CAFE_PROPS.woodStove) > 3.8) {
+      return { ok: false, error: 'Odun sobasına biraz daha yaklaşın.' };
+    }
+
+    const now = Date.now();
+    player.heldItem = null;
+    if (!player.isPhysicallySeated && player.actionState === 'holding_item') {
+      player.actionState = 'idle';
+      player.poseDirty = true;
+    }
+
+    this.env.stoveFireBoostUntilMs = now + this.timing.stoveFireBoostMs;
+    this.env.stoveDoorOpenUntilMs = now + 1400;
+    this.broadcastEnvState();
+    this.emitEnvEffect({
+      kind: 'firewood_added',
+      actorId: player.playerId,
+      actorName: player.displayName,
+      position: [...CAFE_PROPS.woodStove],
+    });
+    this.broadcastRoomState();
+    return { ok: true };
+  }
+
+  public interactChestnuts(playerId: string): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, error: 'Oyuncu odada değil.' };
+    if (distXZ(player.position, CAFE_PROPS.stoveChestnuts) > 3.8) {
+      return { ok: false, error: 'Sobaya biraz daha yaklaşın.' };
+    }
+
+    const ch = this.env.chestnuts;
+    if (ch.count === 0) {
+      this.env.chestnuts = { count: 5, cookProgress: 0, isCooked: false };
+      this.broadcastEnvState();
+      this.emitEnvEffect({
+        kind: 'chestnuts_placed',
+        actorId: player.playerId,
+        actorName: player.displayName,
+        position: [...CAFE_PROPS.stoveChestnuts],
+      });
+      this.broadcastRoomState();
+      return { ok: true };
+    }
+
+    if (!ch.isCooked) {
+      return { ok: false, error: `Kestaneler pişiyor (%${Math.round(ch.cookProgress)})!` };
+    }
+
+    const remaining = Math.max(0, ch.count - 1);
+    this.env.chestnuts =
+      remaining === 0
+        ? { count: 0, cookProgress: 0, isCooked: false }
+        : { ...ch, count: remaining };
+    this.broadcastEnvState();
+    this.emitEnvEffect({
+      kind: 'chestnut_eaten',
+      actorId: player.playerId,
+      actorName: player.displayName,
+      position: [...CAFE_PROPS.stoveChestnuts],
+      detail: String(remaining),
+    });
+    this.broadcastRoomState();
+    return { ok: true };
+  }
+
+  public clickTespih(playerId: string): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, error: 'Oyuncu odada değil.' };
+    if (player.heldItem?.kind !== 'tespih') {
+      return { ok: false, error: 'Elinde tespih yok.' };
+    }
+    const now = Date.now();
+    if (now - player.lastTespihAtMs < 160) {
+      return { ok: false, error: 'Çok hızlı!' };
+    }
+    player.lastTespihAtMs = now;
+
+    this.emitEnvEffect({
+      kind: 'tespih_clicked',
+      actorId: player.playerId,
+      actorName: player.displayName,
+      position: [player.position[0], player.position[1] + 1.2, player.position[2]],
+    });
+    return { ok: true };
+  }
+
   // === YAN MASA: AUTHORITATIVE TÜRK TAVLASI ===
 
   public getTavlaPublicState(): TavlaPublicState | null {
@@ -1703,6 +2039,47 @@ export class GameRoom {
     if (changed) {
       this.broadcastPropsState();
     }
+
+    // Kestane pişirme & soba ateşi / kapağı süre takibi
+    let envChanged = false;
+    if (this.env.stoveFireBoostUntilMs !== null && now >= this.env.stoveFireBoostUntilMs) {
+      this.env.stoveFireBoostUntilMs = null;
+      envChanged = true;
+    }
+    if (this.env.stoveDoorOpenUntilMs !== null && now >= this.env.stoveDoorOpenUntilMs) {
+      this.env.stoveDoorOpenUntilMs = null;
+      envChanged = true;
+    }
+    if (this.env.chestnuts.count > 0 && !this.env.chestnuts.isCooked) {
+      const ratePerSec = 100 / Math.max(0.1, this.timing.chestnutCookDurationMs / 1000);
+      const nextCook = Math.min(
+        100,
+        Number((this.env.chestnuts.cookProgress + ratePerSec * dtSec).toFixed(2))
+      );
+      const cooked = nextCook >= 100;
+      if (nextCook !== this.env.chestnuts.cookProgress || cooked !== this.env.chestnuts.isCooked) {
+        this.env.chestnuts = {
+          ...this.env.chestnuts,
+          cookProgress: nextCook,
+          isCooked: cooked,
+        };
+        envChanged = true;
+      }
+    }
+
+    if (envChanged) {
+      this.broadcastEnvState();
+    }
+  }
+
+  public broadcastEnvState(): void {
+    if (this.destroyed) return;
+    this.io.to(this.roomCode).emit('env:state', this.cloneEnvState());
+  }
+
+  private emitEnvEffect(payload: EnvEffectPayload): void {
+    if (this.destroyed) return;
+    this.io.to(this.roomCode).emit('env:effect', payload);
   }
 
   public broadcastPropsState(): void {

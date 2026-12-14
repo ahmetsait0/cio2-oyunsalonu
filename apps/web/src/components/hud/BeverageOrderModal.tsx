@@ -13,6 +13,7 @@ const BEVERAGE_LIST: readonly BeverageKey[] = [
   'oralet_banana',
   'kusburnu',
   'ihlamur',
+  'turkish_coffee',
 ];
 
 /**
@@ -87,7 +88,9 @@ export function BeverageOrderModal() {
                 </span>
                 <div className="min-w-0">
                   <p className="truncate text-xs font-bold text-amber-50">{item.label}</p>
-                  <p className="text-[10px] text-amber-200/70">İnce Belli Bardak</p>
+                  <p className="text-[10px] text-amber-200/70">
+                    {key === 'turkish_coffee' ? 'Fincan + Soğuk Su' : 'İnce Belli Bardak'}
+                  </p>
                 </div>
               </button>
             );

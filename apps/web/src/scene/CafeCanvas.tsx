@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Physics } from '@react-three/rapier';
 import * as THREE from 'three';
+import { disposeCafeLifeResources } from '@/assets/procedural/CafeLifeAssets';
 import { disposeKahvehaneSandalyesiResources } from '@/assets/procedural/KahvehaneSandalyesi';
 import { disposeTeaStationGeometries } from '@/assets/procedural/TeaStationAssets';
 import { disposeVintageRadioResources } from '@/assets/procedural/VintageRadioAsset';
@@ -20,6 +21,7 @@ import { SpatialAudioUpdater } from './player/SpatialAudioUpdater';
 import { InteractableRaycaster } from '@/interaction/InteractableRaycaster';
 import { useCafeStore } from '@/stores/use-cafe-store';
 import { GRAPHICS_PRESETS, useSettingsStore } from '@/stores/use-settings-store';
+import { useSocialStore } from '@/stores/use-social-store';
 
 let activeSceneMountCount = 0;
 let pendingGlobalDisposeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -103,12 +105,60 @@ function SceneResourceManager() {
         disposeTeaStationGeometries();
         disposeKahvehaneSandalyesiResources();
         disposeVintageRadioResources();
+        disposeCafeLifeResources();
         gl.renderLists.dispose();
       }, 150);
     };
   }, [gl, scene]);
 
   return null;
+}
+
+function CafeCeilingLights() {
+  const lightsOn = useSocialStore((s) => s.env.lightsOn);
+  const graphicsQuality = useSettingsStore((s) => s.graphicsQuality);
+  const preset = GRAPHICS_PRESETS[graphicsQuality];
+
+  return (
+    <>
+      <hemisphereLight args={['#ffe4be', '#362317', lightsOn ? 0.72 : 0.14]} />
+      <ambientLight color="#ffd8ad" intensity={lightsOn ? 0.22 : 0.06} />
+
+      {/* Ana Okey Masası Üstü Sarkıt Lamba (Tek Gölge Üreten Ana Işık) */}
+      <pointLight
+        key={`main_lamp_${preset.shadows}_${preset.shadowMapSize}`}
+        position={[0, 2.66, 0]}
+        color="#ffcf88"
+        intensity={lightsOn ? 14 : 0}
+        distance={13}
+        decay={1.65}
+        castShadow={preset.shadows && lightsOn}
+        shadow-mapSize={[preset.shadowMapSize, preset.shadowMapSize]}
+        shadow-camera-near={0.35}
+        shadow-camera-far={10}
+        shadow-bias={-0.0004}
+      />
+
+      {/* Çay Ocağı & Yan Masalar Dolgu Işıkları */}
+      <pointLight
+        position={[-3.3, 2.66, 1.3]}
+        color="#ffc77d"
+        intensity={lightsOn ? 6.5 : 0}
+        distance={9}
+        decay={1.8}
+      />
+      <pointLight
+        position={[3.6, 2.66, -0.2]}
+        color="#ffc982"
+        intensity={lightsOn ? 6.2 : 0}
+        distance={10}
+        decay={1.8}
+      />
+
+      {/* Doğu Pencerelerinden Süzülen Akşamüstü Güneş Işığı (Elektrik kesilince kalır!) */}
+      <directionalLight position={[9.5, 4.2, 0.8]} color="#ffbe73" intensity={lightsOn ? 0.9 : 0.52} />
+    </>
+  );
 }
 
 /**
@@ -151,33 +201,8 @@ export function CafeCanvas() {
         <color attach="background" args={['#211610']} />
         <fog attach="fog" args={['#231710', 9, 24]} />
 
-        {/* === SICAK NOSTALJİK KAHVEHANE AYDINLATMASI === */}
-        <hemisphereLight args={['#ffe4be', '#362317', 0.72]} />
-        <ambientLight color="#ffd8ad" intensity={0.22} />
-
-        {/* Ana Okey Masası Üstü Sarkıt Lamba (Tek Gölge Üreten Ana Işık — Optimize Shadow Map) */}
-        <pointLight
-          key={`main_lamp_${preset.shadows}_${preset.shadowMapSize}`}
-          position={[0, 2.66, 0]}
-          color="#ffcf88"
-          intensity={14}
-          distance={13}
-          decay={1.65}
-          castShadow={preset.shadows}
-          shadow-mapSize={[preset.shadowMapSize, preset.shadowMapSize]}
-          shadow-camera-near={0.35}
-          shadow-camera-far={10}
-          shadow-bias={-0.0004}
-        />
-
-        {/* Çay Ocağı Üstü Sıcak Dolgu Işığı */}
-        <pointLight position={[-3.3, 2.66, 1.3]} color="#ffc77d" intensity={6.5} distance={9} decay={1.8} />
-
-        {/* Yan Masalar Tarafı Sıcak Sarkıt Dolgusu */}
-        <pointLight position={[3.6, 2.66, -0.2]} color="#ffc982" intensity={6.2} distance={10} decay={1.8} />
-
-        {/* Doğu Pencerelerinden Süzülen Akşamüstü Güneş Işığı */}
-        <directionalLight position={[9.5, 4.2, 0.8]} color="#ffbe73" intensity={0.9} />
+        {/* === SICAK NOSTALJİK KAHVEHANE AYDINLATMASI (ANAHTARLA KONTROL EDİLİR) === */}
+        <CafeCeilingLights />
 
         <Suspense fallback={null}>
           <Physics gravity={[0, -18, 0]}>

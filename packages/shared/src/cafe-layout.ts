@@ -119,6 +119,21 @@ export const CAFE_PROPS = {
   sideTableSouth: [3.95, 0, 2.75] as Vec3Tuple,
   wallClock: [0, 2.58, -4.86] as Vec3Tuple,
   vintageRadio: [-2.19, 1.87, -4.73] as Vec3Tuple,
+  crtTv: [5.25, 2.48, -4.35] as Vec3Tuple,
+  ceilingFan: [0, 3.58, 1.8] as Vec3Tuple,
+  lightSwitch: [1.02, 1.38, 4.86] as Vec3Tuple,
+  fanSwitch: [1.22, 1.38, 4.86] as Vec3Tuple,
+  coatRack: [-1.35, 0, 4.35] as Vec3Tuple,
+  doorBell: [0.35, 2.26, 4.82] as Vec3Tuple,
+  liveYazboz: [3.72, 1.92, -4.85] as Vec3Tuple,
+  maarifCalendar: [-5.86, 1.54, -1.65] as Vec3Tuple,
+  zigonSehpa: [-1.65, 0, 1.55] as Vec3Tuple,
+  firewoodBucket: [-3.92, 0, -3.72] as Vec3Tuple,
+  stoveChestnuts: [-4.34, 0.875, -3.62] as Vec3Tuple,
+  oraletOrangeJar: [-5.32, 0.933, 0.60] as Vec3Tuple,
+  oraletKiwiJar: [-5.32, 0.933, 0.79] as Vec3Tuple,
+  oraletKusburnuJar: [-5.32, 0.933, 0.98] as Vec3Tuple,
+  coffeeStation: [-4.92, 0.933, 2.48] as Vec3Tuple,
 } as const;
 
 export const INTERACTION_CONSTANTS = {
@@ -225,7 +240,8 @@ export type BeverageKey =
   | 'oralet_kiwi'
   | 'oralet_banana'
   | 'kusburnu'
-  | 'ihlamur';
+  | 'ihlamur'
+  | 'turkish_coffee';
 
 export interface BeverageCatalogItem {
   readonly id: BeverageKey;
@@ -292,6 +308,15 @@ export const BEVERAGE_CATALOG: Record<BeverageKey, BeverageCatalogItem> = {
     emissive: '#422006',
     opacity: 0.78,
   },
+  turkish_coffee: {
+    id: 'turkish_coffee',
+    label: 'Türk Kahvesi',
+    shortLabel: 'Kahve',
+    emoji: '☕',
+    color: '#3b1d12',
+    emissive: '#1e0d07',
+    opacity: 0.96,
+  },
 } as const;
 
 export const TAVLA_TABLE_POS: Vec3Tuple = CAFE_PROPS.sideTableNorth;
@@ -353,6 +378,8 @@ export type QuickEmoteId = 1 | 2 | 3 | 4;
 
 export const SOCIAL_CONSTANTS = {
   brewDurationMs: 15_000,
+  chestnutCookDurationMs: 15_000,
+  stoveFireBoostMs: 60_000,
   pourDurationMs: 1_300,
   slapMaxDistance: 1.8,
   slapCooldownMs: 3_000,

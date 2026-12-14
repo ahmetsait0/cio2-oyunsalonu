@@ -214,6 +214,42 @@ export function SocialHud() {
               </>
             )}
 
+            {localHeldItem.kind === 'firewood' && (
+              <>
+                <span className="text-base">🪵</span>
+                <div className="flex flex-col leading-tight">
+                  <span className="font-semibold text-amber-100">Meşe Odun Kütüğü</span>
+                  <span className="text-[11px] text-amber-200/75">
+                    Odun sobasına yaklaşıp [E] ile ateşe at · [G]/[Q] Kovaya Bırak
+                  </span>
+                </div>
+              </>
+            )}
+
+            {localHeldItem.kind === 'tespih' && (
+              <>
+                <span className="text-base">📿</span>
+                <div className="flex flex-col leading-tight">
+                  <span className="font-semibold text-amber-100">Kehribar Tespih</span>
+                  <span className="text-[11px] text-amber-200/75">
+                    [Sol Tık] Tespih Çek · [G]/[Q] Sehpaya Bırak
+                  </span>
+                </div>
+              </>
+            )}
+
+            {localHeldItem.kind === 'newspaper' && (
+              <>
+                <span className="text-base">📰</span>
+                <div className="flex flex-col leading-tight">
+                  <span className="font-semibold text-amber-100">Kahvehane Gazetesi</span>
+                  <span className="text-[11px] text-amber-200/75">
+                    Okumak için elinde · [G]/[Q] Sehpaya Bırak
+                  </span>
+                </div>
+              </>
+            )}
+
             <button
               type="button"
               onClick={() => dropHeldPropNearest(playMode)}

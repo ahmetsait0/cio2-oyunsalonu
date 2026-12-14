@@ -4,7 +4,12 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import * as THREE from 'three';
-import { SOCIAL_CONSTANTS, type RemotePlayerInfo } from '@kafe101/shared';
+import { BEVERAGE_CATALOG, SOCIAL_CONSTANTS, type RemotePlayerInfo } from '@kafe101/shared';
+import {
+  FirewoodLogProcedural,
+  NewspaperProcedural,
+  TespihProcedural,
+} from '@/assets/procedural/CafeLifeAssets';
 import {
   TeaGlassProcedural,
   TeapotProcedural,
@@ -94,14 +99,15 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
         const canOffer = Boolean(heldGlass && heldGlass.fillLevel > 0.05);
         const canSlap = ctx.distance <= SOCIAL_CONSTANTS.slapMaxDistance;
 
-        if (canOffer) {
+        if (canOffer && heldGlass) {
+          const bevLabel = (BEVERAGE_CATALOG[heldGlass.beverage] ?? BEVERAGE_CATALOG.tea).label;
           return {
             targetId: interactId,
             primaryKey: 'E',
-            primaryLabel: `${player.displayName}'a Çay İkram Et`,
+            primaryLabel: `${player.displayName}'a ${bevLabel} İkram Et`,
             secondaryKey: canSlap ? 'R' : undefined,
             secondaryLabel: canSlap ? 'Şaplak At' : undefined,
-            subtitle: `Sıcak Çay (%${Math.round((heldGlass?.fillLevel ?? 1) * 100)})`,
+            subtitle: `${bevLabel} (%${Math.round(heldGlass.fillLevel * 100)})`,
           };
         }
 
@@ -153,6 +159,7 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
     const isSlapHit = Boolean(anim && nowPerf < anim.slapHitUntilMs);
     const isSipping =
       Boolean(anim && nowPerf < anim.sipUntilMs) || pose.actionState === 'sipping';
+    const isTespihClicking = Boolean(anim && nowPerf < anim.tespihUntilMs);
     const hasHeld = player.heldItem !== null;
 
     if (seatedLegsRef.current && standingLegsRef.current && bodyPostureRef.current) {
@@ -193,7 +200,7 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
         leftArmRef.current.rotation.x = -swing * 0.75;
         leftArmRef.current.rotation.z = THREE.MathUtils.lerp(leftArmRef.current.rotation.z, 0, damp);
       }
-      if (rightArmRef.current && !isWaving && !isSlapAttacking && !isSipping) {
+      if (rightArmRef.current && !isWaving && !isSlapAttacking && !isSipping && !isTespihClicking) {
         rightArmRef.current.rotation.x = hasHeld ? -0.95 : swing * 0.75;
         rightArmRef.current.rotation.z = THREE.MathUtils.lerp(
           rightArmRef.current.rotation.z,
@@ -223,7 +230,7 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
         );
         leftArmRef.current.rotation.z = THREE.MathUtils.lerp(leftArmRef.current.rotation.z, 0, damp);
       }
-      if (rightArmRef.current && !isWaving && !isSlapAttacking && !isSipping) {
+      if (rightArmRef.current && !isWaving && !isSlapAttacking && !isSipping && !isTespihClicking) {
         const targetRightX = hasHeld ? -1.05 : isSitting ? -1.45 : 0;
         rightArmRef.current.rotation.x = THREE.MathUtils.lerp(
           rightArmRef.current.rotation.x,
@@ -262,6 +269,10 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
         if (headRef.current) {
           headRef.current.rotation.x = 0.18;
         }
+      } else if (isTespihClicking && anim) {
+        const p = 1 - Math.max(0, (anim.tespihUntilMs - nowPerf) / 340);
+        rightArmRef.current.rotation.x = -1.15 - Math.sin(p * Math.PI) * 0.25;
+        rightArmRef.current.rotation.z = 0.18 + Math.sin(p * Math.PI) * 0.22;
       }
     }
 
@@ -386,6 +397,36 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
                 userData={{ ignoreRaycast: true }}
               >
                 <TeaTrayProcedural />
+              </group>
+            )}
+
+            {player.heldItem?.kind === 'firewood' && (
+              <group
+                position={[0, -0.35, -0.08]}
+                rotation={[1.05, 0.4, 0]}
+                userData={{ ignoreRaycast: true }}
+              >
+                <FirewoodLogProcedural />
+              </group>
+            )}
+
+            {player.heldItem?.kind === 'tespih' && (
+              <group
+                position={[0, -0.35, -0.05]}
+                rotation={[0.9, 0, 0]}
+                userData={{ ignoreRaycast: true }}
+              >
+                <TespihProcedural variant="hand" />
+              </group>
+            )}
+
+            {player.heldItem?.kind === 'newspaper' && (
+              <group
+                position={[0, -0.36, -0.1]}
+                rotation={[1.2, 0.2, 0]}
+                userData={{ ignoreRaycast: true }}
+              >
+                <NewspaperProcedural />
               </group>
             )}
           </group>
