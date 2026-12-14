@@ -12,6 +12,7 @@ export type InteractableKind =
   | 'player_avatar'
   | 'okey_table'
   | 'waiter_npc'
+  | 'vintage_radio'
   | 'prop_inspect';
 
 export interface InteractionContext {
@@ -42,4 +43,5 @@ export interface IInteractable {
   getPrompt(ctx: InteractionContext): InteractionPrompt | null;
   canInteract(ctx: InteractionContext): boolean;
   onInteract(ctx: InteractionContext): void;
+  onSecondaryInteract?(ctx: InteractionContext): void;
 }

@@ -66,10 +66,22 @@ export function CrosshairAndPrompt() {
 
             {hoveredPrompt.secondaryKey && hoveredPrompt.secondaryLabel && (
               <div className="flex items-center gap-2 border-t border-amber-200/15 pt-1.5">
-                <kbd className="flex h-5 min-w-5 items-center justify-center rounded border border-rose-300/50 bg-rose-500/20 px-1 font-mono text-[10px] font-bold text-rose-200">
+                <kbd
+                  className={`flex h-5 min-w-5 items-center justify-center rounded border px-1 font-mono text-[10px] font-bold ${
+                    hoveredPrompt.targetId === 'prop_vintage_radio'
+                      ? 'border-amber-300/50 bg-amber-400/20 text-amber-200'
+                      : 'border-rose-300/50 bg-rose-500/20 text-rose-200'
+                  }`}
+                >
                   {hoveredPrompt.secondaryKey}
                 </kbd>
-                <span className="text-xs font-medium text-rose-100">
+                <span
+                  className={`text-xs font-medium ${
+                    hoveredPrompt.targetId === 'prop_vintage_radio'
+                      ? 'text-amber-100'
+                      : 'text-rose-100'
+                  }`}
+                >
                   {hoveredPrompt.secondaryLabel}
                 </span>
               </div>

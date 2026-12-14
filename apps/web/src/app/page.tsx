@@ -5,6 +5,7 @@ import { BeverageOrderModal } from '@/components/hud/BeverageOrderModal';
 import { ChatPanel } from '@/components/hud/ChatPanel';
 import { CrosshairAndPrompt } from '@/components/hud/CrosshairAndPrompt';
 import { OkeyHud } from '@/components/hud/OkeyHud';
+import { RadioNowPlayingToast } from '@/components/hud/RadioNowPlayingToast';
 import { ScorepadModal } from '@/components/hud/ScorepadModal';
 import { SocialHud } from '@/components/hud/SocialHud';
 import { TavlaGameOverlay } from '@/components/hud/TavlaGameOverlay';
@@ -33,6 +34,7 @@ export default function HomePage() {
       <TavlaGameOverlay />
       <BeverageOrderModal />
       <ChatPanel />
+      <RadioNowPlayingToast />
       <ScorepadModal />
       <SocialHud />
       <VoiceAndRoomHud />

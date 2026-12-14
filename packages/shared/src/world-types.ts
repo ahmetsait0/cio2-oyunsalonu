@@ -1,5 +1,6 @@
 import type { PlayerSeatIndex } from '@kafe101/okey-engine';
 import type { BeverageKey } from './cafe-layout.js';
+import type { RadioSyncState } from './radio.js';
 
 export type PlayerPosture =
   | 'STANDING'
@@ -108,6 +109,7 @@ export interface RoomPublicState {
   readonly matchActive: boolean;
   readonly turnDeadlineMs: number | null;
   readonly props: WorldPropsState;
+  readonly radio: RadioSyncState;
 }
 
 export interface SlapEventPayload {

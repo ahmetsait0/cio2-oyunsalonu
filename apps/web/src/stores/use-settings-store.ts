@@ -40,6 +40,7 @@ export interface PersistedSettings {
   graphicsQuality: GraphicsQuality;
   masterVolume: number; // 0..1
   ambientVolume: number; // 0..1
+  radioVolume: number; // 0..1
   voiceVolume: number; // 0..1
   mouseSensitivity: number; // 0.3..2.0
   showPerfStats: boolean;
@@ -57,6 +58,7 @@ const DEFAULT_SETTINGS: PersistedSettings = {
   graphicsQuality: 'high',
   masterVolume: 0.8,
   ambientVolume: 0.7,
+  radioVolume: 0.65,
   voiceVolume: 1.0,
   mouseSensitivity: 1.0,
   showPerfStats: false,
@@ -98,6 +100,10 @@ function loadSettingsFromStorage(): PersistedSettings {
         typeof parsed.ambientVolume === 'number'
           ? clamp(parsed.ambientVolume, 0, 1)
           : DEFAULT_SETTINGS.ambientVolume,
+      radioVolume:
+        typeof parsed.radioVolume === 'number'
+          ? clamp(parsed.radioVolume, 0, 1)
+          : DEFAULT_SETTINGS.radioVolume,
       voiceVolume:
         typeof parsed.voiceVolume === 'number'
           ? clamp(parsed.voiceVolume, 0, 1)
@@ -119,6 +125,7 @@ function loadSettingsFromStorage(): PersistedSettings {
 function syncAudioEngines(s: PersistedSettings): void {
   soundManager.setMasterVolume(s.masterVolume);
   soundManager.setAmbientVolume(s.ambientVolume);
+  soundManager.setRadioVolume(s.radioVolume);
   spatialVoiceManager.setVoiceVolume(s.voiceVolume);
 }
 
@@ -130,6 +137,7 @@ interface SettingsStoreState extends PersistedSettings {
   setGraphicsQuality: (quality: GraphicsQuality) => void;
   setMasterVolume: (volume: number) => void;
   setAmbientVolume: (volume: number) => void;
+  setRadioVolume: (volume: number) => void;
   setVoiceVolume: (volume: number) => void;
   setMouseSensitivity: (sensitivity: number) => void;
   setShowPerfStats: (show: boolean) => void;
@@ -144,6 +152,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
       graphicsQuality: override.graphicsQuality ?? cur.graphicsQuality,
       masterVolume: override.masterVolume ?? cur.masterVolume,
       ambientVolume: override.ambientVolume ?? cur.ambientVolume,
+      radioVolume: override.radioVolume ?? cur.radioVolume,
       voiceVolume: override.voiceVolume ?? cur.voiceVolume,
       mouseSensitivity: override.mouseSensitivity ?? cur.mouseSensitivity,
       showPerfStats: override.showPerfStats ?? cur.showPerfStats,
@@ -170,6 +179,8 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
     setMasterVolume: (volume) => persistCurrent({ masterVolume: clamp(volume, 0, 1) }),
 
     setAmbientVolume: (volume) => persistCurrent({ ambientVolume: clamp(volume, 0, 1) }),
+
+    setRadioVolume: (volume) => persistCurrent({ radioVolume: clamp(volume, 0, 1) }),
 
     setVoiceVolume: (volume) => persistCurrent({ voiceVolume: clamp(volume, 0, 1) }),
 

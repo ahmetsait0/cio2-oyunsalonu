@@ -13,7 +13,8 @@
     "build": "npm --workspace=@kafe101/okey-engine run build && npm --workspace=@kafe101/shared run build && npm --workspace=@kafe101/server run build && npm --workspace=@kafe101/web run build",
     "build:web": "npm --workspace=@kafe101/web run build",
     "typecheck": "npm --workspaces --if-present run typecheck",
-    "test": "npm --workspaces --if-present run test"
+    "test": "npm --workspaces --if-present run test",
+    "scan:radio": "node scripts/scan-radio.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",

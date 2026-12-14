@@ -144,6 +144,7 @@ export function createKafeServer(options?: KafeServerOptions): KafeServerInstanc
           room: created.room.getPublicState(),
           gameState: created.room.getSanitizedGameStateFor(created.playerId),
         });
+        socket.emit('radio:sync', created.room.getRadioState());
       } catch (err) {
         safeAck(ack, {
           ok: false,
@@ -201,6 +202,7 @@ export function createKafeServer(options?: KafeServerOptions): KafeServerInstanc
       if (tavlaState) {
         socket.emit('tavla:state', tavlaState);
       }
+      socket.emit('radio:sync', joined.room.getRadioState());
     });
 
     socket.on('room:leave', (ack) => {
@@ -469,6 +471,34 @@ export function createKafeServer(options?: KafeServerOptions): KafeServerInstanc
         return;
       }
       safeAck(ack, membership.room.tavlaNewGame(membership.playerId));
+    });
+
+    socket.on('radio:toggle', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      safeAck(ack, membership.room.toggleRadio(membership.playerId));
+    });
+
+    socket.on('radio:next', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      safeAck(ack, membership.room.nextRadioTrack(membership.playerId));
+    });
+
+    socket.on('radio:request_sync', (ack) => {
+      const membership = roomManager.getMembership(socket.id);
+      if (!membership) {
+        safeAck(ack, { ok: false, error: 'Bir odada değilsiniz.' });
+        return;
+      }
+      socket.emit('radio:sync', membership.room.getRadioState());
+      safeAck(ack, { ok: true });
     });
 
     socket.on('okey:roll_dice', (ack) => {

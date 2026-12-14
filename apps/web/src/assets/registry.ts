@@ -15,6 +15,7 @@ import {
   WallClockProcedural,
   WallShelfProcedural,
 } from './procedural/CafePropsAssets';
+import { VintageRadioProcedural } from './procedural/VintageRadioAsset';
 
 export type AssetId =
   | 'furniture.okey_table'
@@ -29,7 +30,8 @@ export type AssetId =
   | 'prop.wall_clock'
   | 'prop.wall_shelf'
   | 'prop.painting_frame'
-  | 'prop.ceiling_lamp';
+  | 'prop.ceiling_lamp'
+  | 'prop.vintage_radio';
 
 export interface AssetRenderProps {
   variant?: string;
@@ -189,6 +191,14 @@ export const ASSET_REGISTRY: Record<AssetId, AssetDefinition> = {
     mode: 'procedural',
     gltfUrl: '/assets/models/ceiling_lamp.glb',
     ProceduralComponent: CeilingLampProcedural,
+    transformOffset: IDENTITY_OFFSET,
+    collider: { shape: 'none', args: [] },
+  },
+  'prop.vintage_radio': {
+    id: 'prop.vintage_radio',
+    mode: 'procedural',
+    gltfUrl: '/assets/models/vintage_radio.glb',
+    ProceduralComponent: VintageRadioProcedural,
     transformOffset: IDENTITY_OFFSET,
     collider: { shape: 'none', args: [] },
   },

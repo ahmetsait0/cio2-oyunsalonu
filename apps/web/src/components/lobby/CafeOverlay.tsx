@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { radioAudioEngine } from '@/lib/radio-audio';
+import { soundManager } from '@/lib/sound-manager';
 import { spatialVoiceManager } from '@/lib/spatial-voice';
 import { useCafeStore } from '@/stores/use-cafe-store';
 import { useMultiplayerStore } from '@/stores/use-multiplayer-store';
@@ -30,6 +32,7 @@ const KEYBIND_SECTIONS = [
     items: [
       { label: 'Nesneyi Uygun Yüzeye Bırak', key: 'G / Q' },
       { label: 'Çay Yudumla (Ayakta / Masada)', key: 'F / T' },
+      { label: 'Radyo Aç / Kapat & Kanal Değiştir', key: 'E / R' },
       { label: 'Yakın Oyuncuya Şaplak At (1.8m)', key: 'R' },
       { label: 'Selam / El Sallama', key: 'H' },
       { label: 'Hızlı Kahvehane Reaksiyonları', key: '1 - 4' },
@@ -91,6 +94,7 @@ export function CafeOverlay() {
   const graphicsQuality = useSettingsStore((s) => s.graphicsQuality);
   const masterVolume = useSettingsStore((s) => s.masterVolume);
   const ambientVolume = useSettingsStore((s) => s.ambientVolume);
+  const radioVolume = useSettingsStore((s) => s.radioVolume);
   const voiceVolume = useSettingsStore((s) => s.voiceVolume);
   const mouseSensitivity = useSettingsStore((s) => s.mouseSensitivity);
   const showPerfStats = useSettingsStore((s) => s.showPerfStats);
@@ -99,6 +103,7 @@ export function CafeOverlay() {
   const setGraphicsQuality = useSettingsStore((s) => s.setGraphicsQuality);
   const setMasterVolume = useSettingsStore((s) => s.setMasterVolume);
   const setAmbientVolume = useSettingsStore((s) => s.setAmbientVolume);
+  const setRadioVolume = useSettingsStore((s) => s.setRadioVolume);
   const setVoiceVolume = useSettingsStore((s) => s.setVoiceVolume);
   const setMouseSensitivity = useSettingsStore((s) => s.setMouseSensitivity);
   const setShowPerfStats = useSettingsStore((s) => s.setShowPerfStats);
@@ -145,6 +150,8 @@ export function CafeOverlay() {
   const handleSoloPlay = useCallback(() => {
     const clean = playerName.trim() || 'Misafir';
     persistName(clean);
+    soundManager.unlock();
+    radioAudioEngine.unlockAndResume();
     startSoloMode(clean);
     tryRequestPointerLockForStanding();
   }, [persistName, playerName, startSoloMode]);
@@ -152,9 +159,12 @@ export function CafeOverlay() {
   const handleCreateRoom = useCallback(async () => {
     const clean = playerName.trim() || 'Misafir';
     persistName(clean);
+    soundManager.unlock();
+    radioAudioEngine.unlockAndResume();
     spatialVoiceManager.ensureAudioContextResumed();
     const ok = await createRoom(clean);
     if (ok) {
+      radioAudioEngine.unlockAndResume();
       requestAnimationFrame(() => tryRequestPointerLockForStanding());
     }
   }, [createRoom, persistName, playerName]);
@@ -162,17 +172,23 @@ export function CafeOverlay() {
   const handleJoinRoom = useCallback(async () => {
     const clean = playerName.trim() || 'Misafir';
     persistName(clean);
+    soundManager.unlock();
+    radioAudioEngine.unlockAndResume();
     spatialVoiceManager.ensureAudioContextResumed();
     const ok = await joinRoom(joinCodeInput, clean);
     if (ok) {
+      radioAudioEngine.unlockAndResume();
       requestAnimationFrame(() => tryRequestPointerLockForStanding());
     }
   }, [joinCodeInput, joinRoom, persistName, playerName]);
 
   const handleReconnect = useCallback(async () => {
+    soundManager.unlock();
+    radioAudioEngine.unlockAndResume();
     spatialVoiceManager.ensureAudioContextResumed();
     const ok = await reconnectSavedSession();
     if (ok) {
+      radioAudioEngine.unlockAndResume();
       requestAnimationFrame(() => tryRequestPointerLockForStanding());
     }
   }, [reconnectSavedSession]);
@@ -448,6 +464,23 @@ export function CafeOverlay() {
                         max={100}
                         value={Math.round(ambientVolume * 100)}
                         onChange={(e) => setAmbientVolume(Number(e.target.value) / 100)}
+                        className="h-1.5 w-full cursor-pointer accent-amber-400"
+                      />
+                    </label>
+
+                    <label className="block">
+                      <div className="mb-1 flex justify-between text-amber-100/90">
+                        <span>Radyo Sesi (Nostaljik Kahvehane Radyosu)</span>
+                        <span className="font-mono text-amber-300">
+                          %{Math.round(radioVolume * 100)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(radioVolume * 100)}
+                        onChange={(e) => setRadioVolume(Number(e.target.value) / 100)}
                         className="h-1.5 w-full cursor-pointer accent-amber-400"
                       />
                     </label>

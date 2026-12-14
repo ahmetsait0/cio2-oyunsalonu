@@ -16,7 +16,9 @@ export type SoundEffectId =
   | 'place'
   | 'turn_warning'
   | 'chat_msg'
-  | 'tavla_move';
+  | 'tavla_move'
+  | 'radio_click'
+  | 'radio_static';
 
 export type AmbientLoopId = 'stove_crackle' | 'teapot_boil' | 'cafe_ambience';
 export type SoundAssetId = SoundEffectId | AmbientLoopId;
@@ -40,6 +42,7 @@ class CafeSoundManager {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private ambientGain: GainNode | null = null;
+  private radioGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private pinkNoiseBuffer: AudioBuffer | null = null;
 
@@ -57,6 +60,7 @@ class CafeSoundManager {
   private muted = false;
   private masterVolume = 0.8;
   private ambientVolume = 0.7;
+  private radioVolume = 0.65;
   private ambienceActive = false;
   private footstepToggle = false;
   private currentBoilTargetGain = 0;
@@ -109,6 +113,31 @@ class CafeSoundManager {
     }
   }
 
+  public setRadioVolume(volume: number): void {
+    this.radioVolume = Math.max(0, Math.min(1, volume));
+    if (this.radioGain && this.ctx) {
+      this.radioGain.gain.setTargetAtTime(this.radioVolume, this.ctx.currentTime, 0.05);
+    }
+  }
+
+  public getRadioVolume(): number {
+    return this.radioVolume;
+  }
+
+  public getAudioContext(): AudioContext | null {
+    return this.ctx;
+  }
+
+  public getRadioOutputNode(): GainNode | null {
+    this.unlock();
+    return this.radioGain;
+  }
+
+  public getPinkNoiseBuffer(): AudioBuffer | null {
+    this.unlock();
+    return this.pinkNoiseBuffer;
+  }
+
   public unlock(): AudioContext | null {
     if (typeof window === 'undefined') return null;
 
@@ -126,6 +155,10 @@ class CafeSoundManager {
       this.ambientGain = this.ctx.createGain();
       this.ambientGain.gain.value = this.ambientVolume;
       this.ambientGain.connect(this.masterGain);
+
+      this.radioGain = this.ctx.createGain();
+      this.radioGain.gain.value = this.radioVolume;
+      this.radioGain.connect(this.masterGain);
 
       this.noiseBuffer = this.createWhiteNoiseBuffer(this.ctx, 2.0);
       this.pinkNoiseBuffer = this.createPinkNoiseBuffer(this.ctx, 3.0);
@@ -347,6 +380,12 @@ class CafeSoundManager {
         break;
       case 'tavla_move':
         this.synthTavlaMove(ctx, out, now);
+        break;
+      case 'radio_click':
+        this.synthRadioClick(ctx, out, now);
+        break;
+      case 'radio_static':
+        this.synthRadioStatic(ctx, out, now);
         break;
     }
   }
@@ -1028,6 +1067,83 @@ class CafeSoundManager {
     g.connect(out);
     osc.start(now);
     osc.stop(now + 0.07);
+  }
+
+  private synthRadioClick(ctx: AudioContext, out: GainNode, now: number): void {
+    // Bakelit mekanik açma/kapama düğmesi çıt sesi
+    const thump = ctx.createOscillator();
+    thump.type = 'square';
+    thump.frequency.setValueAtTime(1150, now);
+    thump.frequency.exponentialRampToValueAtTime(240, now + 0.025);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.28, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
+
+    thump.connect(g);
+    g.connect(out);
+    thump.start(now);
+    thump.stop(now + 0.04);
+
+    if (this.noiseBuffer) {
+      const click = ctx.createBufferSource();
+      click.buffer = this.noiseBuffer;
+
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 1800;
+
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.32, now);
+      cg.gain.exponentialRampToValueAtTime(0.001, now + 0.02);
+
+      click.connect(hp);
+      hp.connect(cg);
+      cg.connect(out);
+      click.start(now, Math.random() * 0.5, 0.025);
+    }
+  }
+
+  private synthRadioStatic(ctx: AudioContext, out: GainNode, now: number): void {
+    // Analog radyo frekans arama cızırtısı ve ince tarama düdüğü
+    if (this.noiseBuffer) {
+      const n = ctx.createBufferSource();
+      n.buffer = this.noiseBuffer;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1400, now);
+      bp.frequency.exponentialRampToValueAtTime(3400, now + 0.16);
+      bp.frequency.exponentialRampToValueAtTime(1100, now + 0.4);
+      bp.Q.value = 1.8;
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.32, now + 0.04);
+      g.gain.linearRampToValueAtTime(0.24, now + 0.24);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
+
+      n.connect(bp);
+      bp.connect(g);
+      g.connect(out);
+      n.start(now, Math.random() * 0.6, 0.46);
+    }
+
+    const sweep = ctx.createOscillator();
+    sweep.type = 'sine';
+    sweep.frequency.setValueAtTime(920, now + 0.03);
+    sweep.frequency.exponentialRampToValueAtTime(1950, now + 0.22);
+    sweep.frequency.exponentialRampToValueAtTime(760, now + 0.36);
+
+    const sg = ctx.createGain();
+    sg.gain.setValueAtTime(0.001, now);
+    sg.gain.linearRampToValueAtTime(0.08, now + 0.08);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+
+    sweep.connect(sg);
+    sg.connect(out);
+    sweep.start(now + 0.02);
+    sweep.stop(now + 0.4);
   }
 }
 

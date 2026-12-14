@@ -20,6 +20,7 @@ import { interactionRegistry } from '@/interaction/registry';
 import { useCafeStore } from '@/stores/use-cafe-store';
 import { useMultiplayerStore } from '@/stores/use-multiplayer-store';
 import { useOkeyStore } from '@/stores/use-okey-store';
+import { useRadioStore } from '@/stores/use-radio-store';
 import { useTavlaStore } from '@/stores/use-tavla-store';
 import { AmbientNpcTable } from './AmbientNpcTable';
 import { CafeWaiterNpc } from './CafeWaiterNpc';
@@ -412,12 +413,67 @@ const StaticCafeDecor = memo(function StaticCafeDecor() {
 });
 
 /**
+ * Etkileşimli Nostaljik Ahşap Kahvehane Radyosu ([E] Aç/Kapat · [R] Kanal/Şarkı Değiştir).
+ */
+function InteractiveVintageRadio() {
+  useEffect(() => {
+    return interactionRegistry.register({
+      id: 'prop_vintage_radio',
+      kind: 'vintage_radio',
+      maxDistance: 2.8,
+      getPrompt(ctx) {
+        if (ctx.posture !== 'STANDING') return null;
+        const radio = useRadioStore.getState().radioState;
+        return {
+          targetId: 'prop_vintage_radio',
+          primaryKey: 'E',
+          primaryLabel: radio.isPlaying ? 'Radyoyu Kapat' : 'Radyoyu Aç',
+          secondaryKey: 'R',
+          secondaryLabel: 'Kanal / Şarkı Değiştir',
+          subtitle: radio.isPlaying
+            ? `📻 ${radio.currentTrackTitle}`
+            : '📻 Nostaljik Kahvehane Radyosu (Kapalı)',
+        };
+      },
+      canInteract(ctx) {
+        return ctx.posture === 'STANDING';
+      },
+      onInteract() {
+        const playMode = useMultiplayerStore.getState().playMode;
+        useRadioStore.getState().toggleRadio(playMode);
+      },
+      onSecondaryInteract() {
+        const playMode = useMultiplayerStore.getState().playMode;
+        useRadioStore.getState().nextRadioTrack(playMode);
+      },
+    });
+  }, []);
+
+  return (
+    <group
+      position={[
+        CAFE_PROPS.vintageRadio[0],
+        CAFE_PROPS.vintageRadio[1],
+        CAFE_PROPS.vintageRadio[2],
+      ]}
+    >
+      <ModelSlot assetId="prop.vintage_radio" interactableId="prop_vintage_radio" />
+      <mesh position={[0, 0.14, 0]} userData={{ interactableId: 'prop_vintage_radio' }}>
+        <boxGeometry args={[0.52, 0.34, 0.28]} />
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+      </mesh>
+    </group>
+  );
+}
+
+/**
  * Kahvehanedeki tüm mobilya, aydınlatma ve aksesuarları AssetRegistry üzerinden yerleştirir.
  */
 export const CafeFurnishings = memo(function CafeFurnishings() {
   return (
     <group name="cafe_furnishings">
       <StaticCafeDecor />
+      <InteractiveVintageRadio />
 
       {/* === 2. OKEY MASASININ 4 ETKİLEŞİMLİ SANDALYESİ === */}
       {OKEY_SEATS.map((seat) => (

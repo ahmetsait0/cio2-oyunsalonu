@@ -118,6 +118,7 @@ export const CAFE_PROPS = {
   sideTableNorth: [3.95, 0, -2.95] as Vec3Tuple,
   sideTableSouth: [3.95, 0, 2.75] as Vec3Tuple,
   wallClock: [0, 2.58, -4.86] as Vec3Tuple,
+  vintageRadio: [-2.19, 1.87, -4.73] as Vec3Tuple,
 } as const;
 
 export const INTERACTION_CONSTANTS = {

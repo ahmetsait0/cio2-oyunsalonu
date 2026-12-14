@@ -1,5 +1,6 @@
 import type { GameAction, PlayerSeatIndex, SanitizedGameState } from '@kafe101/okey-engine';
 import type { QuickEmoteId } from './cafe-layout.js';
+import type { RadioSyncState } from './radio.js';
 import type { TavlaMove, TavlaPublicState } from './tavla.js';
 import type {
   BeverageType,
@@ -89,6 +90,11 @@ export interface ClientToServerEvents {
   'tea:order_beverage': (payload: { beverage: BeverageType }, ack: (res: BasicAck) => void) => void;
   'chat:send': (payload: { text: string }, ack?: (res: BasicAck) => void) => void;
 
+  // Senkronize Nostaljik Kahvehane Radyosu
+  'radio:toggle': (ack?: (res: BasicAck) => void) => void;
+  'radio:next': (ack?: (res: BasicAck) => void) => void;
+  'radio:request_sync': (ack?: (res: BasicAck) => void) => void;
+
   // Authoritative Tavla (Yan Masa)
   'tavla:sit': (payload: { seatIndex: 0 | 1 }, ack: (res: BasicAck) => void) => void;
   'tavla:stand': (ack?: (res: BasicAck) => void) => void;
@@ -126,6 +132,7 @@ export interface ServerToClientEvents {
   'chat:message': (payload: ChatMessagePayload) => void;
   'okey:turn_warning': (payload: TurnWarningPayload) => void;
   'tavla:state': (payload: TavlaPublicState | null) => void;
+  'radio:sync': (payload: RadioSyncState) => void;
 
   // Authoritative 101 Okey (kişiye özel maskeli snapshot)
   'okey:snapshot': (payload: {

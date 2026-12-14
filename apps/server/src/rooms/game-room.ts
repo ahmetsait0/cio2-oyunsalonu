@@ -34,6 +34,8 @@ import {
   type PlayerPosePacket,
   type PlayerPosture,
   type QuickEmoteId,
+  type RadioSyncState,
+  type RadioTrack,
   type RemotePlayerInfo,
   type RemotePoseEntry,
   type RoomPublicState,
@@ -48,6 +50,8 @@ import {
   type WorldPropsState,
 } from '@kafe101/shared';
 
+import { RadioManager } from '../radio/radio-manager.js';
+
 export interface GameRoomTimingOptions {
   turnTimeoutMs?: number;
   turnWarningRepeatMs?: number;
@@ -60,6 +64,8 @@ export interface GameRoomTimingOptions {
   brewTickMs?: number;
   slapCooldownMs?: number;
   emptyRoomTtlMs?: number;
+  radioTracks?: readonly RadioTrack[];
+  radioInitialPlaying?: boolean;
 }
 
 interface RoomPlayerRecord {
@@ -86,6 +92,7 @@ interface RoomPlayerRecord {
   lastEmoteAtMs: number;
   lastDoorAtMs: number;
   lastChatAtMs: number;
+  lastRadioActionAtMs: number;
   poseDirty: boolean;
 }
 
@@ -216,7 +223,7 @@ function formatEventLog(events: readonly DomainEvent[], state: GameState): strin
 export class GameRoom {
   public readonly roomCode: string;
   private readonly io: Server<ClientToServerEvents, ServerToClientEvents>;
-  private readonly timing: Required<GameRoomTimingOptions>;
+  private readonly timing: Required<Omit<GameRoomTimingOptions, 'radioTracks' | 'radioInitialPlaying'>>;
 
   private hostPlayerId: string;
   private readonly players = new Map<string, RoomPlayerRecord>();
@@ -240,6 +247,7 @@ export class GameRoom {
     black: null,
   };
   private tavlaState: TavlaGameState | null = null;
+  private readonly radioManager: RadioManager;
 
   private poseTimer: ReturnType<typeof setInterval> | null = null;
   private teaTimer: ReturnType<typeof setInterval> | null = null;
@@ -285,6 +293,14 @@ export class GameRoom {
     this.teaTimer = setInterval(() => {
       this.tickTeaSimulation();
     }, this.timing.brewTickMs);
+
+    this.radioManager = new RadioManager({
+      tracks: timing?.radioTracks,
+      initialPlaying: timing?.radioInitialPlaying ?? true,
+      onSync: (state) => {
+        this.broadcastRadioSync(state);
+      },
+    });
   }
 
   private createHumanRecord(displayName: string, socketId: string): RoomPlayerRecord {
@@ -315,6 +331,7 @@ export class GameRoom {
       lastEmoteAtMs: 0,
       lastDoorAtMs: 0,
       lastChatAtMs: 0,
+      lastRadioActionAtMs: 0,
       poseDirty: true,
     };
   }
@@ -363,6 +380,7 @@ export class GameRoom {
       matchActive: this.gameState !== null && this.gameState.phase !== 'LOBBY',
       turnDeadlineMs: this.turnDeadlineMs,
       props: this.clonePropsState(),
+      radio: this.radioManager.getState(),
     };
   }
 
@@ -2162,8 +2180,48 @@ export class GameRoom {
     }
   }
 
+  public getRadioState(): RadioSyncState {
+    return this.radioManager.getState();
+  }
+
+  public toggleRadio(playerId: string): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player || player.leftPermanently) {
+      return { ok: false, error: 'Oyuncu odada değil.' };
+    }
+    const now = Date.now();
+    if (now - player.lastRadioActionAtMs < 250) {
+      return { ok: false, error: 'Çok hızlı radyo kontrolü yapıyorsun.' };
+    }
+    player.lastRadioActionAtMs = now;
+    this.radioManager.toggle();
+    this.broadcastRoomState();
+    return { ok: true };
+  }
+
+  public nextRadioTrack(playerId: string): BasicAck {
+    const player = this.players.get(playerId);
+    if (!player || player.leftPermanently) {
+      return { ok: false, error: 'Oyuncu odada değil.' };
+    }
+    const now = Date.now();
+    if (now - player.lastRadioActionAtMs < 250) {
+      return { ok: false, error: 'Çok hızlı kanal değiştiriyorsun.' };
+    }
+    player.lastRadioActionAtMs = now;
+    this.radioManager.nextTrack('skip');
+    this.broadcastRoomState();
+    return { ok: true };
+  }
+
+  private broadcastRadioSync(state: RadioSyncState): void {
+    if (this.destroyed) return;
+    this.io.to(this.roomCode).emit('radio:sync', state);
+  }
+
   public destroy(): void {
     this.destroyed = true;
+    this.radioManager.destroy();
     if (this.poseTimer) {
       clearInterval(this.poseTimer);
       this.poseTimer = null;

@@ -252,28 +252,7 @@ export function WallShelfProcedural({ variant }: AssetRenderProps) {
 
       {variant === 'radio' ? (
         <>
-          {/* Nostaljik Ahşap Kahvehane Radyosu */}
-          <group position={[-0.25, 0.13, 0]}>
-            <mesh castShadow>
-              <boxGeometry args={[0.38, 0.22, 0.18]} />
-              <meshStandardMaterial color="#5c3419" roughness={0.45} />
-            </mesh>
-            {/* Hoparlör Kumaşı */}
-            <mesh position={[-0.07, 0.01, 0.092]}>
-              <boxGeometry args={[0.18, 0.15, 0.008]} />
-              <meshStandardMaterial color="#b89d72" roughness={0.9} />
-            </mesh>
-            {/* Parlayan Amber Frekans Ekranı */}
-            <mesh position={[0.1, 0.04, 0.092]}>
-              <boxGeometry args={[0.11, 0.06, 0.008]} />
-              <meshStandardMaterial
-                color="#ffe099"
-                emissive="#ffae3d"
-                emissiveIntensity={1.4}
-              />
-            </mesh>
-          </group>
-          {/* Çay Kutuları */}
+          {/* Çay Kutuları (Radyo ayrı etkileşimli VintageRadio varlığı olarak yerleştirilir) */}
           <mesh position={[0.25, 0.1, 0]} castShadow>
             <boxGeometry args={[0.12, 0.16, 0.1]} />
             <meshStandardMaterial color="#9c291d" roughness={0.55} />

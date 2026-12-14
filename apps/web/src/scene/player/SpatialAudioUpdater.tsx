@@ -7,6 +7,7 @@ import {
   TEA_STATIONS,
   type QuickEmoteId,
 } from '@kafe101/shared';
+import { radioAudioEngine } from '@/lib/radio-audio';
 import { soundManager } from '@/lib/sound-manager';
 import { spatialVoiceManager } from '@/lib/spatial-voice';
 import { useCafeStore } from '@/stores/use-cafe-store';
@@ -45,6 +46,7 @@ export function SpatialAudioUpdater() {
     const unlockAudio = () => {
       soundManager.unlock();
       soundManager.startAmbience();
+      radioAudioEngine.unlockAndResume();
       if (useMultiplayerStore.getState().playMode === 'multiplayer') {
         spatialVoiceManager.ensureAudioContextResumed();
       }
@@ -178,9 +180,12 @@ export function SpatialAudioUpdater() {
         return;
       }
 
-      // [R] (Ayaktayken): Yakındaki oyuncuya (<= 1.8m) şaplak at!
+      // [R] (Ayaktayken): Radyo nişangâh altındaysa InteractableRaycaster kanal değiştirir; aksi halde şaplak at
       if (e.code === 'KeyR' && cafe.posture === 'STANDING') {
         const hovered = cafe.hoveredPrompt;
+        if (hovered?.targetId === 'prop_vintage_radio') {
+          return;
+        }
         if (hovered && hovered.targetId.startsWith('player_avatar_')) {
           const targetId = hovered.targetId.replace('player_avatar_', '');
           const targetPlayer = mp.room?.players.find((p) => p.playerId === targetId);

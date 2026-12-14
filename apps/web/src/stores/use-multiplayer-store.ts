@@ -4,11 +4,13 @@ import {
   ENTRANCE_DOOR,
   type ClientToServerEvents,
   type PlayerPosePacket,
+  type RadioSyncState,
   type RemotePoseEntry,
   type RoomJoinAck,
   type RoomPublicState,
   type TavlaPublicState,
 } from '@kafe101/shared';
+import { radioAudioEngine } from '@/lib/radio-audio';
 import {
   clearRoomSession,
   disconnectActiveSocket,
@@ -112,6 +114,21 @@ async function syncTavlaSnapshot(state: TavlaPublicState | null): Promise<void> 
 async function resetTavlaClient(): Promise<void> {
   const { useTavlaStore } = await import('./use-tavla-store');
   useTavlaStore.getState().resetTavla();
+}
+
+async function syncRadioSnapshot(state: RadioSyncState): Promise<void> {
+  const { useRadioStore } = await import('./use-radio-store');
+  useRadioStore.getState().applyServerRadioSync(state);
+}
+
+async function initSoloRadioClient(): Promise<void> {
+  const { useRadioStore } = await import('./use-radio-store');
+  await useRadioStore.getState().initSoloRadio();
+}
+
+async function stopRadioClient(): Promise<void> {
+  const { useRadioStore } = await import('./use-radio-store');
+  useRadioStore.getState().stopAndResetRadio();
 }
 
 async function setOkeyTurnOverdue(seat: PlayerSeatIndex, playerName: string): Promise<void> {
@@ -279,6 +296,10 @@ function attachSocketListeners(
   socket.on('tavla:state', (payload) => {
     void syncTavlaSnapshot(payload);
   });
+
+  socket.on('radio:sync', (payload) => {
+    void syncRadioSnapshot(payload);
+  });
 }
 
 function applyJoinAck(
@@ -321,6 +342,10 @@ function applyJoinAck(
   if (ack.room.props) {
     useSocialStore.getState().applyServerProps(ack.room.props, ack.playerId);
   }
+  if (ack.room.radio) {
+    void syncRadioSnapshot(ack.room.radio);
+  }
+  radioAudioEngine.unlockAndResume();
   useCafeStore.getState().enterCafe();
 
   if (me?.isPhysicallySeated && me.seatIndex !== null) {
@@ -385,6 +410,7 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
     useCafeStore.getState().enterCafe();
     void resetOkeyClient();
     void resetTavlaClient();
+    void initSoloRadioClient();
   },
 
   createRoom: async (playerName) => {
@@ -578,6 +604,7 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
     useChatStore.getState().resetChat();
     void resetOkeyClient();
     void resetTavlaClient();
+    void stopRadioClient();
   },
 
   requestSit: async (seatIndex) => {

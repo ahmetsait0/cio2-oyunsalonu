@@ -103,7 +103,11 @@ export function InteractableRaycaster() {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat || event.code !== 'KeyE') return;
+      if (event.repeat) return;
+      const isPrimary = event.code === 'KeyE';
+      const isSecondary = event.code === 'KeyR';
+      if (!isPrimary && !isSecondary) return;
+
       if (
         event.target instanceof HTMLElement &&
         (event.target.tagName === 'INPUT' ||
@@ -136,9 +140,12 @@ export function InteractableRaycaster() {
         doorOpen: state.doorOpen,
       };
 
-      if (target.item.canInteract(ctx)) {
+      if (isPrimary && target.item.canInteract(ctx)) {
         triggerHandInteractPulse();
         target.item.onInteract(ctx);
+      } else if (isSecondary && target.item.onSecondaryInteract && target.item.canInteract(ctx)) {
+        triggerHandInteractPulse();
+        target.item.onSecondaryInteract(ctx);
       }
     };
 

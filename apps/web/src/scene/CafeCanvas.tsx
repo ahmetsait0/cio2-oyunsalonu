@@ -6,6 +6,7 @@ import { Physics } from '@react-three/rapier';
 import * as THREE from 'three';
 import { disposeKahvehaneSandalyesiResources } from '@/assets/procedural/KahvehaneSandalyesi';
 import { disposeTeaStationGeometries } from '@/assets/procedural/TeaStationAssets';
+import { disposeVintageRadioResources } from '@/assets/procedural/VintageRadioAsset';
 import { disposeCachedTextures } from '@/assets/textures';
 import { disposeTileResources } from '@/scene/okey/TileTextures';
 import { CafeRoom } from './environment/CafeRoom';
@@ -101,6 +102,7 @@ function SceneResourceManager() {
         disposeTileResources();
         disposeTeaStationGeometries();
         disposeKahvehaneSandalyesiResources();
+        disposeVintageRadioResources();
         gl.renderLists.dispose();
       }, 150);
     };
