@@ -4,12 +4,17 @@ import { useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import { CuboidCollider, RigidBody } from '@react-three/rapier';
-import * as THREE from 'three';
 import { AMBIENT_NPC_TABLE_POS, type BeverageType } from '@kafe101/shared';
 import { ASSET_REGISTRY, type AssetId } from '@/assets/registry';
 import { ModelSlot } from '@/assets/ModelSlot';
 import { TeaGlassProcedural } from '@/assets/procedural/TeaStationAssets';
 import { soundManager } from '@/lib/sound-manager';
+import {
+  applyClampedSeatedPose,
+  SEATED_IDLE_POSE,
+  type SeatedAvatarRigRefs,
+  SeatedPatronAvatar,
+} from '@/scene/shared/SeatedPatronAvatar';
 import { useCafeStore } from '@/stores/use-cafe-store';
 
 interface AmbientNpcSeat {
@@ -103,8 +108,7 @@ function NpcCollider({ assetId }: { assetId: AssetId }) {
  * Sırayla taş çekme/atma animasyonu, 3D taş tıkırtısı sesi, sıcak içecekler ve sohbet balonları içerir.
  */
 export function AmbientNpcTable() {
-  const armRefs = useRef<(THREE.Group | null)[]>([null, null, null, null]);
-  const headRefs = useRef<(THREE.Group | null)[]>([null, null, null, null]);
+  const rigRefs = useRef<(SeatedAvatarRigRefs | null)[]>([null, null, null, null]);
   const badgeRef = useRef<HTMLDivElement>(null);
 
   const simRef = useRef({
@@ -172,23 +176,42 @@ export function AmbientNpcTable() {
     }
 
     const t = clock.getElapsedTime();
-    for (let i = 0; i < 4; i += 1) {
-      const arm = armRefs.current[i];
-      if (arm) {
-        if (i === sim.activeSeat && sim.movePulse > 0.01) {
-          const swing = Math.sin(sim.movePulse * Math.PI);
-          arm.rotation.x = -1.45 - swing * 0.45;
-        } else {
-          arm.rotation.x = THREE.MathUtils.lerp(arm.rotation.x, -1.45, 1 - Math.exp(-8 * dt));
-        }
-      }
+    const damp = 1 - Math.exp(-8 * dt);
 
-      const head = headRefs.current[i];
-      if (head) {
-        const targetYaw =
-          i === sim.activeSeat ? Math.sin(t * 2.2) * 0.12 : Math.sin(t * 0.9 + i * 1.7) * 0.24;
-        head.rotation.y = targetYaw;
-        head.rotation.x = 0.22; // Masadaki taşlara bakar
+    for (let i = 0; i < 4; i += 1) {
+      const rig = rigRefs.current[i];
+      if (!rig) continue;
+
+      if (i === sim.activeSeat && sim.movePulse > 0.01) {
+        const swing = Math.sin(sim.movePulse * Math.PI);
+        applyClampedSeatedPose(rig, {
+          torsoLean: SEATED_IDLE_POSE.torsoLean - swing * 0.05,
+          rightShoulderRx: SEATED_IDLE_POSE.shoulderRx + swing * 0.26,
+          rightElbowRx: SEATED_IDLE_POSE.elbowRx - swing * 0.28,
+          rightShoulderRz: SEATED_IDLE_POSE.rightShoulderRz - swing * 0.08,
+          leftShoulderRx: SEATED_IDLE_POSE.shoulderRx + swing * 0.04,
+          leftElbowRx: SEATED_IDLE_POSE.elbowRx + swing * 0.03,
+          leftShoulderRz: SEATED_IDLE_POSE.leftShoulderRz,
+          headPitch: -0.24 - swing * 0.05,
+          headYaw: Math.sin(t * 2.0) * 0.1,
+        });
+      } else {
+        const arrangeWave = Math.sin(t * 1.35 + i * 2.1);
+        applyClampedSeatedPose(
+          rig,
+          {
+            torsoLean: SEATED_IDLE_POSE.torsoLean + Math.sin(t * 1.6 + i * 1.3) * 0.012,
+            rightShoulderRx: SEATED_IDLE_POSE.shoulderRx + Math.max(0, arrangeWave) * 0.06,
+            rightElbowRx: SEATED_IDLE_POSE.elbowRx + arrangeWave * 0.04,
+            rightShoulderRz: SEATED_IDLE_POSE.rightShoulderRz - Math.max(0, arrangeWave) * 0.05,
+            leftShoulderRx: SEATED_IDLE_POSE.shoulderRx + Math.max(0, -arrangeWave) * 0.05,
+            leftElbowRx: SEATED_IDLE_POSE.elbowRx - arrangeWave * 0.04,
+            leftShoulderRz: SEATED_IDLE_POSE.leftShoulderRz + Math.max(0, -arrangeWave) * 0.04,
+            headPitch: -0.21 + Math.sin(t * 0.8 + i) * 0.03,
+            headYaw: Math.sin(t * 0.75 + i * 1.7) * 0.22,
+          },
+          damp
+        );
       }
     }
 
@@ -252,89 +275,23 @@ export function AmbientNpcTable() {
             <TeaGlassProcedural fillLevel={0.78} isHot beverage={npc.beverage} />
           </group>
 
-          {/* Oturan NPC Karakteri */}
-          <group position={[npc.chairPos[0], 0.05, npc.chairPos[2]]} rotation={[0, npc.chairRotY, 0]}>
-            {/* Oturan Bacaklar */}
-            <mesh position={[0, 0.055, -0.06]} castShadow>
-              <boxGeometry args={[0.31, 0.11, 0.28]} />
-              <meshStandardMaterial color={npc.pants} roughness={0.85} />
-            </mesh>
-            <mesh position={[-0.095, -0.15, -0.18]} castShadow>
-              <boxGeometry args={[0.1, 0.34, 0.1]} />
-              <meshStandardMaterial color={npc.pants} roughness={0.85} />
-            </mesh>
-            <mesh position={[0.095, -0.15, -0.18]} castShadow>
-              <boxGeometry args={[0.1, 0.34, 0.1]} />
-              <meshStandardMaterial color={npc.pants} roughness={0.85} />
-            </mesh>
-
-            {/* Gövde */}
-            <group position={[0, 0.1, 0]}>
-              <mesh position={[0, 0.23, 0]} castShadow>
-                <boxGeometry args={[0.36, 0.44, 0.21]} />
-                <meshStandardMaterial color={npc.vest} roughness={0.78} />
-              </mesh>
-              <mesh position={[0, 0.3, -0.098]}>
-                <boxGeometry args={[0.14, 0.24, 0.025]} />
-                <meshStandardMaterial color={npc.shirt} roughness={0.82} />
-              </mesh>
-
-              {/* Sol Kol */}
-              <group position={[-0.21, 0.38, 0]} rotation={[-1.4, 0, 0]}>
-                <mesh position={[0, -0.16, 0]} castShadow>
-                  <cylinderGeometry args={[0.044, 0.038, 0.32, 10]} />
-                  <meshStandardMaterial color={npc.shirt} roughness={0.8} />
-                </mesh>
-                <mesh position={[0, -0.34, 0]}>
-                  <sphereGeometry args={[0.038, 10, 10]} />
-                  <meshStandardMaterial color={npc.skin} roughness={0.68} />
-                </mesh>
-              </group>
-
-              {/* Sağ Kol (Taş Oynayan El) */}
-              <group
-                ref={(el) => {
-                  armRefs.current[idx] = el;
-                }}
-                position={[0.21, 0.38, 0]}
-                rotation={[-1.45, 0, 0]}
-              >
-                <mesh position={[0, -0.16, 0]} castShadow>
-                  <cylinderGeometry args={[0.044, 0.038, 0.32, 10]} />
-                  <meshStandardMaterial color={npc.shirt} roughness={0.8} />
-                </mesh>
-                <mesh position={[0, -0.34, 0]}>
-                  <sphereGeometry args={[0.038, 10, 10]} />
-                  <meshStandardMaterial color={npc.skin} roughness={0.68} />
-                </mesh>
-              </group>
-
-              {/* Kafa */}
-              <group
-                ref={(el) => {
-                  headRefs.current[idx] = el;
-                }}
-                position={[0, 0.59, -0.01]}
-              >
-                <mesh castShadow>
-                  <boxGeometry args={[0.19, 0.22, 0.2]} />
-                  <meshStandardMaterial color={npc.skin} roughness={0.68} />
-                </mesh>
-                <mesh position={[0, 0.1, 0.008]}>
-                  <boxGeometry args={[0.2, 0.055, 0.21]} />
-                  <meshStandardMaterial color={npc.hair} roughness={0.85} />
-                </mesh>
-                <mesh position={[-0.045, 0.02, -0.102]}>
-                  <boxGeometry args={[0.022, 0.018, 0.01]} />
-                  <meshStandardMaterial color="#1b1817" />
-                </mesh>
-                <mesh position={[0.045, 0.02, -0.102]}>
-                  <boxGeometry args={[0.022, 0.018, 0.01]} />
-                  <meshStandardMaterial color="#1b1817" />
-                </mesh>
-              </group>
-            </group>
-          </group>
+          {/* Oturan NPC Karakteri (yerel -Z = masa merkezi, zemin y = 0 -> minder y = 0.491) */}
+          <SeatedPatronAvatar
+            name={`ambient_npc_${idx}`}
+            position={[npc.chairPos[0], 0, npc.chairPos[2]]}
+            rotation={[0, npc.chairRotY, 0]}
+            style={{
+              vest: npc.vest,
+              shirt: npc.shirt,
+              pants: npc.pants,
+              hair: npc.hair,
+              skin: npc.skin,
+              hasMustache: true,
+            }}
+            onRigReady={(refs) => {
+              rigRefs.current[idx] = refs;
+            }}
+          />
         </group>
       ))}
 

@@ -165,7 +165,8 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
     if (seatedLegsRef.current && standingLegsRef.current && bodyPostureRef.current) {
       seatedLegsRef.current.visible = isSitting;
       standingLegsRef.current.visible = !isSitting;
-      bodyPostureRef.current.position.y = isSitting ? 0.1 : 0.82;
+      bodyPostureRef.current.position.y = isSitting ? 0.09 : 0.82;
+      bodyPostureRef.current.position.z = isSitting ? 0.01 : 0;
     }
 
     const t = clock.getElapsedTime() + player.avatarStyleIndex * 1.1;
@@ -173,10 +174,10 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
 
     // Kafa rotasyonu (şaplak yiyince baş dönmesi / geri tepme animasyonu!)
     if (headRef.current) {
-      const basePitch = THREE.MathUtils.clamp(-pose.pitch * 0.55, -0.5, 0.5);
+      const basePitch = THREE.MathUtils.clamp(pose.pitch * 0.55, -0.5, 0.5);
       if (isSlapHit && anim) {
         const remain = Math.max(0, (anim.slapHitUntilMs - nowPerf) / 950);
-        headRef.current.rotation.x = basePitch - remain * 0.35;
+        headRef.current.rotation.x = basePitch + remain * 0.35;
         headRef.current.rotation.y = Math.sin(t * 24) * 0.65 * remain;
         headRef.current.rotation.z = Math.cos(t * 18) * 0.35 * remain;
       } else {
@@ -201,7 +202,7 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
         leftArmRef.current.rotation.z = THREE.MathUtils.lerp(leftArmRef.current.rotation.z, 0, damp);
       }
       if (rightArmRef.current && !isWaving && !isSlapAttacking && !isSipping && !isTespihClicking) {
-        rightArmRef.current.rotation.x = hasHeld ? -0.95 : swing * 0.75;
+        rightArmRef.current.rotation.x = hasHeld ? 1.05 : swing * 0.75;
         rightArmRef.current.rotation.z = THREE.MathUtils.lerp(
           rightArmRef.current.rotation.z,
           0,
@@ -222,7 +223,7 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
         );
       }
       if (leftArmRef.current) {
-        const targetLeftX = isSitting ? -1.45 : 0;
+        const targetLeftX = isSitting ? 1.02 : 0;
         leftArmRef.current.rotation.x = THREE.MathUtils.lerp(
           leftArmRef.current.rotation.x,
           targetLeftX,
@@ -231,7 +232,7 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
         leftArmRef.current.rotation.z = THREE.MathUtils.lerp(leftArmRef.current.rotation.z, 0, damp);
       }
       if (rightArmRef.current && !isWaving && !isSlapAttacking && !isSipping && !isTespihClicking) {
-        const targetRightX = hasHeld ? -1.05 : isSitting ? -1.45 : 0;
+        const targetRightX = hasHeld ? 1.05 : isSitting ? 1.02 : 0;
         rightArmRef.current.rotation.x = THREE.MathUtils.lerp(
           rightArmRef.current.rotation.x,
           targetRightX,
@@ -254,24 +255,24 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
       }
     }
 
-    // Sağ kol özel aksiyon animasyonları (El sallama, şaplak savurma, çay yudumlama)
+    // Sağ kol özel aksiyon animasyonları (El sallama, şaplak savurma, çay yudumlama; +X rotasyonu ileri -Z uzatır)
     if (rightArmRef.current) {
       if (isSlapAttacking && anim) {
         const p = 1 - Math.max(0, (anim.slapAttackUntilMs - nowPerf) / 420);
-        rightArmRef.current.rotation.x = -1.35;
+        rightArmRef.current.rotation.x = 1.35;
         rightArmRef.current.rotation.z = -0.7 + Math.sin(p * Math.PI) * 1.85;
       } else if (isWaving) {
-        rightArmRef.current.rotation.x = -2.65;
+        rightArmRef.current.rotation.x = 2.65;
         rightArmRef.current.rotation.z = -0.35 + Math.sin(t * 13) * 0.35;
       } else if (isSipping) {
-        rightArmRef.current.rotation.x = -2.05;
+        rightArmRef.current.rotation.x = 2.05;
         rightArmRef.current.rotation.z = 0.34;
         if (headRef.current) {
-          headRef.current.rotation.x = 0.18;
+          headRef.current.rotation.x = 0.16;
         }
       } else if (isTespihClicking && anim) {
         const p = 1 - Math.max(0, (anim.tespihUntilMs - nowPerf) / 340);
-        rightArmRef.current.rotation.x = -1.15 - Math.sin(p * Math.PI) * 0.25;
+        rightArmRef.current.rotation.x = 1.15 + Math.sin(p * Math.PI) * 0.25;
         rightArmRef.current.rotation.z = 0.18 + Math.sin(p * Math.PI) * 0.22;
       }
     }
@@ -306,19 +307,43 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
         </mesh>
       </group>
 
-      {/* Sandalyede oturan bacaklar */}
+      {/* Sandalyede oturan bacaklar (root.y = 0.50 referansıyla zemin y = -0.50) */}
       <group ref={seatedLegsRef} visible={false}>
-        <mesh position={[0, 0.055, -0.06]} castShadow>
-          <boxGeometry args={[0.31, 0.11, 0.28]} />
+        <mesh position={[0, 0.045, 0.01]} castShadow>
+          <boxGeometry args={[0.33, 0.1, 0.22]} />
           <meshStandardMaterial color={style.pants} roughness={0.85} />
         </mesh>
-        <mesh position={[-0.095, -0.15, -0.18]} castShadow>
-          <boxGeometry args={[0.1, 0.34, 0.1]} />
+        <mesh position={[-0.095, 0.0475, -0.11]} castShadow>
+          <boxGeometry args={[0.115, 0.105, 0.34]} />
           <meshStandardMaterial color={style.pants} roughness={0.85} />
         </mesh>
-        <mesh position={[0.095, -0.15, -0.18]} castShadow>
-          <boxGeometry args={[0.1, 0.34, 0.1]} />
+        <mesh position={[0.095, 0.0475, -0.11]} castShadow>
+          <boxGeometry args={[0.115, 0.105, 0.34]} />
           <meshStandardMaterial color={style.pants} roughness={0.85} />
+        </mesh>
+        <mesh position={[-0.095, 0.042, -0.275]} castShadow>
+          <sphereGeometry args={[0.052, 10, 10]} />
+          <meshStandardMaterial color={style.pants} roughness={0.85} />
+        </mesh>
+        <mesh position={[0.095, 0.042, -0.275]} castShadow>
+          <sphereGeometry args={[0.052, 10, 10]} />
+          <meshStandardMaterial color={style.pants} roughness={0.85} />
+        </mesh>
+        <mesh position={[-0.095, -0.21, -0.275]} castShadow>
+          <boxGeometry args={[0.095, 0.46, 0.095]} />
+          <meshStandardMaterial color={style.pants} roughness={0.85} />
+        </mesh>
+        <mesh position={[0.095, -0.21, -0.275]} castShadow>
+          <boxGeometry args={[0.095, 0.46, 0.095]} />
+          <meshStandardMaterial color={style.pants} roughness={0.85} />
+        </mesh>
+        <mesh position={[-0.095, -0.468, -0.315]} castShadow receiveShadow>
+          <boxGeometry args={[0.1, 0.064, 0.2]} />
+          <meshStandardMaterial color="#1d1612" roughness={0.78} />
+        </mesh>
+        <mesh position={[0.095, -0.468, -0.315]} castShadow receiveShadow>
+          <boxGeometry args={[0.1, 0.064, 0.2]} />
+          <meshStandardMaterial color="#1d1612" roughness={0.78} />
         </mesh>
       </group>
 
@@ -340,7 +365,7 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
             <meshStandardMaterial color={style.shirt} roughness={0.82} />
           </mesh>
 
-          <group ref={leftArmRef} position={[-0.21, 0.38, 0]}>
+          <group ref={leftArmRef} position={[-0.21, 0.41, -0.01]}>
             <mesh position={[0, -0.16, 0]} castShadow>
               <cylinderGeometry args={[0.044, 0.038, 0.32, 10]} />
               <meshStandardMaterial color={style.shirt} roughness={0.8} />
@@ -352,7 +377,7 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
           </group>
 
           {/* Sağ Kol + Elde Taşınan 3D Nesne (Diğer oyunculara senkronize) */}
-          <group ref={rightArmRef} position={[0.21, 0.38, 0]}>
+          <group ref={rightArmRef} position={[0.21, 0.41, -0.01]}>
             <mesh position={[0, -0.16, 0]} castShadow>
               <cylinderGeometry args={[0.044, 0.038, 0.32, 10]} />
               <meshStandardMaterial color={style.shirt} roughness={0.8} />
@@ -364,8 +389,8 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
 
             {player.heldItem?.kind === 'teapot' && (
               <group
-                position={[0, -0.38, -0.06]}
-                rotation={[1.05, 0, 0]}
+                position={[0, -0.38, 0.06]}
+                rotation={[-1.05, 0, 0]}
                 scale={[0.85, 0.85, 0.85]}
                 userData={{ ignoreRaycast: true }}
               >
@@ -377,8 +402,8 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
 
             {player.heldItem?.kind === 'tea_glass' && heldGlass && (
               <group
-                position={[0, -0.35, -0.04]}
-                rotation={[1.05, 0, 0]}
+                position={[0, -0.35, 0.04]}
+                rotation={[-1.05, 0, 0]}
                 userData={{ ignoreRaycast: true }}
               >
                 <TeaGlassProcedural
@@ -391,8 +416,8 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
 
             {player.heldItem?.kind === 'tea_tray' && (
               <group
-                position={[0, -0.58, -0.06]}
-                rotation={[1.05, 0, 0]}
+                position={[0, -0.58, 0.06]}
+                rotation={[-1.05, 0, 0]}
                 scale={[0.85, 0.85, 0.85]}
                 userData={{ ignoreRaycast: true }}
               >
@@ -402,8 +427,8 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
 
             {player.heldItem?.kind === 'firewood' && (
               <group
-                position={[0, -0.35, -0.08]}
-                rotation={[1.05, 0.4, 0]}
+                position={[0, -0.35, 0.08]}
+                rotation={[-1.05, 0.4, 0]}
                 userData={{ ignoreRaycast: true }}
               >
                 <FirewoodLogProcedural />
@@ -412,8 +437,8 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
 
             {player.heldItem?.kind === 'tespih' && (
               <group
-                position={[0, -0.35, -0.05]}
-                rotation={[0.9, 0, 0]}
+                position={[0, -0.35, 0.05]}
+                rotation={[-0.9, 0, 0]}
                 userData={{ ignoreRaycast: true }}
               >
                 <TespihProcedural variant="hand" />
@@ -422,8 +447,8 @@ function RemotePlayerAvatar({ player }: RemoteAvatarProps) {
 
             {player.heldItem?.kind === 'newspaper' && (
               <group
-                position={[0, -0.36, -0.1]}
-                rotation={[1.2, 0.2, 0]}
+                position={[0, -0.36, 0.1]}
+                rotation={[-1.2, 0.2, 0]}
                 userData={{ ignoreRaycast: true }}
               >
                 <NewspaperProcedural />
